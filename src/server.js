@@ -9,7 +9,7 @@ import { openDb, tx, NUTRIENTS } from './db.js';
 import { HttpError, num, str, oneOf, isoDate, MEALS, round } from './util.js';
 import { calculateTargets, bmi, ACTIVITY } from './targets.js';
 import * as foods from './foods.js';
-import { aiConfig, recognize } from './ai.js';
+import { aiConfig, checkKey, recognize } from './ai.js';
 import { DEFAULT_REMINDERS, dueReminders, setupPush, sendPush, startScheduler } from './reminders.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -352,10 +352,13 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
   });
 
   // ----- profile -----
+  // Saved AI keys are only ever read here on the server: they are not sent back or exported.
+  const ownKey = (userId) => db.prepare('SELECT provider, key FROM ai_keys WHERE user_id=?').get(userId);
   const me = (user) => {
     const profile = readProfile(db, user.id);
-    const ai = aiConfig();
-    return { user: { email: user.email }, profile, ai: { configured: !!ai, provider: ai?.provider || null }, vapidKey };
+    const own = ownKey(user.id);
+    const ai = aiConfig(own);
+    return { user: { email: user.email }, profile, ai: { configured: !!ai, provider: ai?.provider || null, saved: own ? { provider: own.provider, ends: own.key.slice(-4) } : null }, vapidKey };
   };
   route('GET', '/api/me', ({ user }) => me(user));
   route('POST', '/api/targets/preview', ({ user, body }) => {
@@ -493,11 +496,21 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
   route('GET', '/api/barcode/:code', ({ user, params }) => foods.lookupBarcode(db, user.id, params.code));
 
   // ----- photo recognition -----
+  route('PUT', '/api/ai-key', async ({ user, body }) => {
+    limitAttempts(`key:${user.id}`);
+    const { provider, key } = await checkKey(body.key);
+    db.prepare('INSERT INTO ai_keys(user_id,provider,key) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET provider=excluded.provider, key=excluded.key').run(user.id, provider, key);
+    return me(user);
+  });
+  route('DELETE', '/api/ai-key', ({ user }) => {
+    db.prepare('DELETE FROM ai_keys WHERE user_id=?').run(user.id);
+    return me(user);
+  });
   route('POST', '/api/recognize', async ({ user, body }) => {
     const day = `${user.id}:${new Date().toISOString().slice(0, 10)}`;
     const max = Number(process.env.AI_DAILY_LIMIT) || 60;
     if ((aiUse.get(day) || 0) >= max) throw new HttpError(429, `Daily limit of ${max} photo analyses reached.`);
-    const result = await recognize(body.image, str(body.hint, 'Note', 200, { optional: true }));
+    const result = await recognize(body.image, str(body.hint, 'Note', 200, { optional: true }), ownKey(user.id));
     aiUse.set(day, (aiUse.get(day) || 0) + 1);
     return result;
   }, { limit: 8_000_000 });
@@ -714,7 +727,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       keepFresh(duck, certDir, server);
     } else console.log(`GAIN IT running at ${tls ? 'https' : 'http'}://localhost:${port}`);
     const ai = aiConfig();
-    console.log(ai ? `Photo recognition: ${ai.provider} (${ai.model})` : 'Photo recognition: off (add ANTHROPIC_API_KEY or GROQ_API_KEY to .env)');
+    console.log(ai ? `Photo recognition: ${ai.provider} (${ai.model})` : 'Photo recognition: each user can add a key in Settings');
   });
   server.listen(port, host);
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { db.close(); process.exit(0); });

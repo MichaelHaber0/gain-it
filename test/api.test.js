@@ -170,6 +170,32 @@ test('full API journey, persistence and isolation', async (t) => {
     assert.equal(saved.kcal, 248);
   });
 
+  await t.test('AI key saved in the app: checked, used, never sent back', async () => {
+    const good = `gsk_good${'0'.repeat(30)}`;
+    const put = (key, expect = 200) => api('/api/ai-key', { method: 'PUT', body: { key }, expect });
+    await put('not a key', 400);
+    await put(`gsk_bad${'0'.repeat(30)}`, 400);
+    assert.equal((await api('/api/me')).ai.configured, false);
+    const me = await put(`  ${good}\n`);
+    assert.deepEqual(me.ai, { configured: true, provider: 'groq', saved: { provider: 'groq', ends: '0000' } });
+    for (const url of ['/api/me', '/api/export']) assert.ok(!JSON.stringify(await api(url)).includes(good), url);
+    process.env.ANTHROPIC_API_KEY = 'server-key'; // the person's own key wins over the server's
+    await api('/api/recognize', { method: 'POST', body: { image: PHOTO } });
+    assert.equal(seen.at(-1).path, '/openai/v1/chat/completions');
+    assert.equal(seen.at(-1).headers.authorization, `Bearer ${good}`);
+    delete process.env.ANTHROPIC_API_KEY;
+
+    const claude = `sk-ant-api03-good-${'x'.repeat(30)}`;
+    assert.equal((await put(claude)).ai.provider, 'anthropic');
+    await api('/api/recognize', { method: 'POST', body: { image: PHOTO } });
+    assert.equal(seen.at(-1).path, '/v1/messages');
+    assert.ok(`${seen.at(-1).headers['x-api-key']}${seen.at(-1).headers.authorization}`.includes(claude));
+
+    assert.equal((await api('/api/ai-key', { method: 'DELETE' })).ai.configured, false);
+    await api('/api/recognize', { method: 'POST', body: { image: PHOTO }, expect: 503 });
+    await put(good); // left saved for the restart and delete-account checks
+  });
+
   await t.test('meals and recipes', async () => {
     const rice = (await api('/api/foods/search?q=white%20rice')).foods[0];
     const recipe = await api('/api/recipes', { method: 'POST', body: { kind: 'recipe', name: 'Chicken rice', servings: 2, items: [{ food_id: chicken.id, grams: 300 }, { food_id: rice.id, grams: 400 }] } });
@@ -238,6 +264,7 @@ test('full API journey, persistence and isolation', async (t) => {
     await api('/api/auth/login', { method: 'POST', body: { email: 'a@b.co', password: 'password123' } });
     assert.deepEqual(await api(`/api/day?date=${DATE}`), before);
     assert.equal((await api('/api/recipes')).recipes.length, 1);
+    assert.equal((await api('/api/me')).ai.saved.ends, '0000');
   });
 
   await t.test('second user is isolated; password change; account deletion', async () => {
@@ -249,12 +276,14 @@ test('full API journey, persistence and isolation', async (t) => {
     await other(`/api/entries/${day.entries[0].id}`, { method: 'PATCH', body: { qty: 3 }, expect: 404 });
     await other('/api/recipes/1', { expect: 404 });
     assert.equal((await other('/api/foods/search?q=oat%20shake&scope=mine')).foods.length, 0);
+    assert.equal((await other('/api/me')).ai.saved, null); // keys are per account
     await api('/api/account/password', { method: 'POST', body: { current: 'nope', next: 'password456' }, expect: 403 });
     await api('/api/account/password', { method: 'POST', body: { current: 'password123', next: 'password456' } });
     await api('/api/me');
     await api('/api/account', { method: 'DELETE', body: { password: 'password456' } });
     await api('/api/me', { expect: 401 });
     assert.equal(app.db.prepare('SELECT COUNT(*) n FROM entries WHERE user_id=1').get().n, 0);
+    assert.equal(app.db.prepare('SELECT COUNT(*) n FROM ai_keys').get().n, 0);
     delete process.env.ALLOW_SIGNUP;
   });
 

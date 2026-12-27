@@ -32,6 +32,11 @@ export function startMocks() {
     if (url.pathname === '/cgi/search.pl') return json(200, { products: [PRODUCTS['4006381333931']] });
     if (url.pathname === '/v1/messages') return json(200, { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: JSON.stringify(AI_REPLY) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
     if (url.pathname === '/openai/v1/chat/completions') return json(200, { choices: [{ message: { content: `<think>hm</think>\n${JSON.stringify(AI_REPLY)}` } }] });
+    // Key check: made-up keys containing "good" are accepted.
+    if (url.pathname === '/v1/models' || url.pathname === '/openai/v1/models') {
+      const key = `${req.headers.authorization || ''}${req.headers['x-api-key'] || ''}`;
+      return key.includes('good') ? json(200, { data: [], has_more: false }) : json(401, { error: { message: 'Invalid API Key' } });
+    }
     return json(404, {});
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {

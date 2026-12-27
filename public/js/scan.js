@@ -1,6 +1,7 @@
 // Barcode scanner (live camera or photo) and photo food recognition.
 import { h, api, state, toast, act, submitForm, sheet, field, numberInput, mealSelect, backLink, icon, empty, spinner, header, trim, niceDate, MEAL_NAMES } from './core.js';
 import { foodSheet, customFoodSheet, foodSearch, quickAddSheet, target, foodRow } from './food.js';
+import { aiSheet } from './account.js';
 
 let stopCamera = () => {};
 export const leaveScanner = () => stopCamera();
@@ -282,12 +283,15 @@ export async function photoView({ query }) {
     return h('label', { class: `btn block file-btn ${cls}` }, icon(ic), label, input);
   };
 
+  const offCard = !state.me.ai.configured && h('div', { class: 'card stack' },
+    h('h3', null, 'Photo recognition is not switched on'),
+    h('p', { class: 'muted small' }, 'Paste your AI key once and it is remembered.'),
+    h('button', { class: 'btn', type: 'button', onclick: () => aiSheet(() => { if (state.me.ai.configured) offCard.remove(); }) }, 'Add AI key'));
+
   return h('div', { class: 'stack' },
     backLink('#/add', 'Add food'),
     header('Photo', h('span', { class: 'badge' }, `${MEAL_NAMES[meal]} · ${niceDate(date)}`)),
-    !state.me.ai.configured && h('div', { class: 'card stack' },
-      h('h3', null, 'Photo recognition is not switched on'),
-      h('p', { class: 'muted small' }, 'Add ANTHROPIC_API_KEY or GROQ_API_KEY to the server’s .env file and restart. The key stays on the server.')),
+    offCard,
     placeholder, preview, hint, analyze,
     h('div', { class: 'grid2' }, picker('Take photo', 'environment', '', 'camera'), picker('Choose photo', null, '', 'image')),
     result);

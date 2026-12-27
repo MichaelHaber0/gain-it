@@ -1,16 +1,34 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { HttpError, round } from './util.js';
 
-export function aiConfig() {
+const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5', groq: 'qwen/qwen3.8-27b' };
+const LABEL = { anthropic: 'Anthropic', groq: 'Groq' };
+const groqBase = () => process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1';
+
+// `own` is a key the user saved in the app; it wins over one set on the server.
+export function aiConfig(own) {
+  if (own) return { provider: own.provider, model: DEFAULT_MODEL[own.provider], apiKey: own.key, own: true };
   const wanted = (process.env.AI_PROVIDER || '').toLowerCase();
   const provider = wanted || (process.env.ANTHROPIC_API_KEY ? 'anthropic' : process.env.GROQ_API_KEY ? 'groq' : '');
-  if (provider === 'anthropic' && process.env.ANTHROPIC_API_KEY) {
-    return { provider, model: process.env.AI_MODEL || 'claude-haiku-5-5' };
+  const apiKey = { anthropic: process.env.ANTHROPIC_API_KEY, groq: process.env.GROQ_API_KEY }[provider];
+  return apiKey ? { provider, model: process.env.AI_MODEL || DEFAULT_MODEL[provider], apiKey } : null;
+}
+
+// Works out which company a pasted key belongs to and checks that it is accepted.
+export async function checkKey(pasted) {
+  const key = String(pasted || '').trim();
+  const provider = /^gsk_[A-Za-z0-9]{20,200}$/.test(key) ? 'groq' : /^sk-ant-[A-Za-z0-9_-]{20,300}$/.test(key) ? 'anthropic' : null;
+  if (!provider) throw new HttpError(400, "That doesn't look like a whole Groq key (gsk_…) or Anthropic key (sk-ant-…).");
+  let status = 200;
+  try {
+    if (provider === 'anthropic') await new Anthropic({ apiKey: key, maxRetries: 0, timeout: 15000 }).models.list();
+    else status = (await fetch(`${groqBase()}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) })).status;
+  } catch (err) {
+    status = err.status || 0;
   }
-  if (provider === 'groq' && process.env.GROQ_API_KEY) {
-    return { provider, model: process.env.AI_MODEL || 'qwen/qwen3.8-27b' };
-  }
-  return null;
+  if (status === 401 || status === 403) throw new HttpError(400, `${LABEL[provider]} didn't accept that key. Copy it again, or create a new one.`);
+  if (status !== 200) throw new HttpError(502, `Couldn't check the key with ${LABEL[provider]}. Try again in a moment.`);
+  return { provider, key };
 }
 
 const text = { type: 'string' };
@@ -83,7 +101,7 @@ export function cleanResult(result) {
 }
 
 async function askAnthropic(cfg, image, hint) {
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 60000 });
+  const client = new Anthropic({ apiKey: cfg.apiKey, maxRetries: 1, timeout: 60000 });
   const res = await client.messages.create({
     model: cfg.model,
     max_tokens: 4000,
@@ -101,10 +119,10 @@ async function askAnthropic(cfg, image, hint) {
 }
 
 async function askGroq(cfg, image, hint) {
-  const res = await fetch(`${process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1'}/chat/completions`, {
+  const res = await fetch(`${groqBase()}/chat/completions`, {
     method: 'POST',
     signal: AbortSignal.timeout(60000),
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
     body: JSON.stringify({
       model: cfg.model,
       response_format: { type: 'json_object' },
@@ -126,9 +144,9 @@ async function askGroq(cfg, image, hint) {
   return extractJson(body.choices?.[0]?.message?.content || '');
 }
 
-export async function recognize(dataUrl, hint) {
-  const cfg = aiConfig();
-  if (!cfg) throw new HttpError(503, 'Photo recognition needs an AI key on the server. See the README (ANTHROPIC_API_KEY or GROQ_API_KEY).', 'AI_NOT_CONFIGURED');
+export async function recognize(dataUrl, hint, own) {
+  const cfg = aiConfig(own);
+  if (!cfg) throw new HttpError(503, 'Photo recognition needs an AI key. Add yours in Settings → AI photo recognition.', 'AI_NOT_CONFIGURED');
   const image = parseImage(dataUrl);
   try {
     const raw = cfg.provider === 'anthropic' ? await askAnthropic(cfg, image, hint) : await askGroq(cfg, image, hint);
@@ -136,7 +154,7 @@ export async function recognize(dataUrl, hint) {
   } catch (err) {
     if (err instanceof HttpError) throw err;
     console.error('AI request failed:', err.status || '', err.message);
-    if (err.status === 401 || err.status === 403) throw new HttpError(502, 'The AI key on the server was rejected.');
+    if (err.status === 401 || err.status === 403) throw new HttpError(502, cfg.own ? 'Your AI key was rejected. Check it in Settings → AI photo recognition.' : 'The AI key on the server was rejected.');
     if (err.status === 429) throw new HttpError(429, 'The AI service is busy or out of quota. Try again shortly.');
     throw new HttpError(502, 'Photo analysis failed. Try again.');
   }

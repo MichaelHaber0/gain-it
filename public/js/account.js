@@ -284,6 +284,28 @@ function accountSheet() {
     h('button', { class: 'btn plain del', type: 'button', onclick: deleteAccount }, 'Delete account')));
 }
 
+// The key goes straight to the server and is never shown again.
+export function aiSheet(onChange) {
+  const names = { groq: 'Groq', anthropic: 'Anthropic' };
+  const { saved } = state.me.ai;
+  const key = h('input', { type: 'password', name: 'key', required: true, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', placeholder: 'Paste your key' });
+  const done = (me, message) => {
+    state.me = me;
+    closeSheets();
+    toast(message);
+    onChange?.();
+  };
+  sheet('AI photo recognition', h('div', { class: 'stack' },
+    h('p', { class: 'muted small' }, saved ? `Your ${names[saved.provider]} key ending in ${saved.ends} is saved. Paste a new one to replace it.` : 'Paste a Groq key (starts with gsk_) or an Anthropic key (sk-ant-) once. It stays on your GAIN IT server.'),
+    h('form', { class: 'card stack', onsubmit: submitForm(async () => {
+      done(await api('/api/ai-key', { method: 'PUT', body: { key: key.value } }), 'Key saved. Photo recognition is on.');
+    }) }, field('API key', key), h('button', { class: 'btn primary', type: 'submit' }, 'Save key')),
+    h('p', { class: 'muted small' }, 'Photos you analyze are sent to that company.'),
+    saved && h('button', { class: 'btn plain del', type: 'button', onclick: (e) => act(e.currentTarget, async () => {
+      done(await api('/api/ai-key', { method: 'DELETE' }), 'Key removed');
+    }) }, 'Remove key')));
+}
+
 export async function settingsView() {
   state.me = await api('/api/me');
   const p = state.me.profile;
@@ -299,7 +321,8 @@ export async function settingsView() {
       row('target', 'Daily goals', `${fmt(p.goals.calories)} kcal`, goalsSheet),
       row('ruler', 'Units', `${p.units.weight}, ${UNIT_LABEL[p.units.water]}`, unitsSheet),
       row('bell', 'Reminders', on ? `${on} on` : 'Off', () => sheet('Reminders', reminderForm(state.me.profile))),
-      row('palette', 'Appearance', '', appearanceSheet)),
+      row('palette', 'Appearance', '', appearanceSheet),
+      row('camera', 'AI photo recognition', state.me.ai.configured ? 'On' : 'Off', () => aiSheet(refresh))),
     h('div', { class: 'list' },
       row('download', 'Export data', '', exportSheet),
       row('lock', 'Account', '', accountSheet)),
