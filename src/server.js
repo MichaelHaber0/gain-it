@@ -9,7 +9,7 @@ import { openDb, tx, NUTRIENTS } from './db.js';
 import { HttpError, num, str, oneOf, isoDate, MEALS, round } from './util.js';
 import { calculateTargets, bmi, ACTIVITY } from './targets.js';
 import * as foods from './foods.js';
-import { aiConfig, checkKey, recognize } from './ai.js';
+import { aiConfig, checkKey, describe, recognize } from './ai.js';
 import { DEFAULT_REMINDERS, dueReminders, setupPush, sendPush, startScheduler } from './reminders.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -506,14 +506,28 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     db.prepare('DELETE FROM ai_keys WHERE user_id=?').run(user.id);
     return me(user);
   });
-  route('POST', '/api/recognize', async ({ user, body }) => {
+  // One daily AI allowance, shared by photos and typed meals.
+  const useAi = async (user, call) => {
     const day = `${user.id}:${new Date().toISOString().slice(0, 10)}`;
     const max = Number(process.env.AI_DAILY_LIMIT) || 60;
-    if ((aiUse.get(day) || 0) >= max) throw new HttpError(429, `Daily limit of ${max} photo analyses reached.`);
-    const result = await recognize(body.image, str(body.hint, 'Note', 200, { optional: true }), ownKey(user.id));
+    if ((aiUse.get(day) || 0) >= max) throw new HttpError(429, `Daily limit of ${max} AI requests reached.`);
+    const result = await call();
     aiUse.set(day, (aiUse.get(day) || 0) + 1);
     return result;
-  }, { limit: 8_000_000 });
+  };
+  route('POST', '/api/recognize', ({ user, body }) => useAi(user, () => recognize(body.image, str(body.hint, 'Note', 200, { optional: true }), ownKey(user.id))), { limit: 8_000_000 });
+  // Quick AI add: the typed meal is estimated and logged in one step.
+  route('POST', '/api/ai-add', async ({ user, body }) => {
+    const base = { date: isoDate(body.date), meal: oneOf(body.meal, 'Meal', MEALS) };
+    const words = str(body.text, 'What you had', 300);
+    const { items } = await useAi(user, () => describe(words, ownKey(user.id)));
+    if (!items.length) throw new HttpError(422, "That didn't sound like food or drink. Try something like “spaghetti and meatballs”.");
+    const entries = items.map((i) => entryOut(ownEntry(db, user.id, insertEntry(db, user.id, {
+      ...base, name: i.name, qty: i.grams, unit: i.liquid ? 'ml' : 'g', grams: i.grams, serving_g: i.grams, serving_label: i.portion || null,
+      source: 'ai', estimated: 1, ...per100FromTotals(i, i.grams),
+    }))));
+    return { entries };
+  });
 
   // ----- meals & recipes -----
   route('GET', '/api/recipes', ({ user }) => ({ recipes: db.prepare('SELECT * FROM recipes WHERE user_id=? ORDER BY name').all(user.id).map((r) => recipeOut(db, r)) }));

@@ -166,3 +166,4 @@ th{color:var(--muted);font-weight:500;border-top:0}th:first-child,td:first-child
 .steps{display:flex;gap:6px}.steps i{flex:1;height:4px;border-radius:9px;background:var(--fill)}.steps i.on{background:var(--accent)}
 @media (max-width:375px){h1{font-size:30px}.ring-wrap{width:196px;height:196px}.huge{font-size:46px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.ai-row{display:flex;gap:8px}.ai-row input{flex:1}.ai-row .btn{flex:none}

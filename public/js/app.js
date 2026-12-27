@@ -1,6 +1,6 @@
 import { h, api, state, icon, spinner, toast, sheet, closeSheets, toMl, units } from './core.js';
 import { homeView, diaryView, waterView, weightView, statsView, weightSheet, addWater, QUICK_WATER, SHORT_UNIT } from './pages.js';
-import { addView, quickAddSheet } from './food.js';
+import { addView, quickAddSheet, aiAddSheet } from './food.js';
 import { scanView, photoView, leaveScanner } from './scan.js';
 import { mealsView, mealEditView } from './meals.js';
 import { loginView, onboardingView, settingsView } from './account.js';
@@ -34,6 +34,7 @@ function addMenu() {
   const tile = (ic, label, onclick) => h('button', { class: 'quick', onclick }, icon(ic), label);
   const row = (ic, label, onclick) => h('button', { class: 'item', onclick }, h('span', { class: 'tile' }, icon(ic)), h('span', { class: 'grow name' }, label), icon('right'));
   sheet('Add', h('div', { class: 'stack' },
+    h('button', { class: 'btn primary block', onclick: then(() => aiAddSheet()) }, icon('spark'), 'Quick AI add'),
     h('div', { class: 'grid2' },
       tile('search', 'Search food', go('#/add')),
       tile('scan', 'Scan barcode', go('#/scan')),

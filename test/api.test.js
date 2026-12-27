@@ -191,7 +191,21 @@ test('full API journey, persistence and isolation', async (t) => {
     assert.equal(seen.at(-1).path, '/v1/messages');
     assert.ok(`${seen.at(-1).headers['x-api-key']}${seen.at(-1).headers.authorization}`.includes(claude));
 
+    // Quick AI add: typed words are estimated and logged straight into the diary.
+    await put(good);
+    const typed = { text: 'spaghetti and meatballs', meal: 'dinner', date: '2026-03-20' };
+    const { entries } = await api('/api/ai-add', { method: 'POST', body: typed });
+    assert.deepEqual(entries.map((e) => [e.name, e.kcal, e.estimated, e.source, e.meal]), [['Grilled chicken', 248, true, 'ai', 'dinner'], ['White rice', 208, true, 'ai', 'dinner']]);
+    assert.ok(seen.at(-1).body.messages[0].content[0].text.includes('spaghetti and meatballs'));
+    assert.equal(seen.at(-1).body.messages[0].content.length, 1); // words only, no image
+    assert.equal((await api('/api/day?date=2026-03-20')).totals.kcal, 456);
+    await api('/api/ai-add', { method: 'POST', body: { ...typed, text: 'nothing edible' }, expect: 422 });
+    await api('/api/ai-add', { method: 'POST', body: { ...typed, text: '' }, expect: 400 });
+    await api('/api/ai-add', { method: 'POST', body: { ...typed, meal: 'brunch' }, expect: 400 });
+    assert.equal((await api('/api/day?date=2026-03-20')).entries.length, 2);
+
     assert.equal((await api('/api/ai-key', { method: 'DELETE' })).ai.configured, false);
+    await api('/api/ai-add', { method: 'POST', body: typed, expect: 503 });
     await api('/api/recognize', { method: 'POST', body: { image: PHOTO }, expect: 503 });
     await put(good); // left saved for the restart and delete-account checks
   });

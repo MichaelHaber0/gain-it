@@ -1,6 +1,6 @@
 // Today, Diary and the three Progress screens (nutrition, weight, water).
 import { h, api, state, sheet, toast, act, submitForm, field, numberInput, select, segmented, icon, empty, header, bar, ring, barChart, lineChart, fmt, trim, today, addDays, niceDate, shortDate, parseDay, iso, units, toDisplayWeight, toKg, fmtWeight, waterValue, waterInput, toMl, fmtWater, UNIT_LABEL, MEALS, MEAL_NAMES } from './core.js';
-import { entrySheet } from './food.js';
+import { entrySheet, aiAddBar } from './food.js';
 import { refresh } from './app.js';
 
 const goals = () => state.me.profile.goals;
@@ -113,7 +113,9 @@ export async function homeView() {
     h('div', { class: 'head' },
       h('div', null, h('p', { class: 'eyebrow' }, parseDay(today()).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })), h('h1', null, 'Today')),
       h('span', { class: 'brand' }, 'GAIN ', h('b', null, 'IT'))),
-    installTip(), calories, meals, water, weight);
+    installTip(), calories,
+    h('section', { class: 'card stack' }, h('h3', null, 'Quick AI add'), aiAddBar()),
+    meals, water, weight);
 }
 
 // ---------- diary ----------

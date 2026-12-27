@@ -295,12 +295,12 @@ export function aiSheet(onChange) {
     toast(message);
     onChange?.();
   };
-  sheet('AI photo recognition', h('div', { class: 'stack' },
+  sheet('AI key', h('div', { class: 'stack' },
     h('p', { class: 'muted small' }, saved ? `Your ${names[saved.provider]} key ending in ${saved.ends} is saved. Paste a new one to replace it.` : 'Paste a Groq key (starts with gsk_) or an Anthropic key (sk-ant-) once. It stays on your GAIN IT server.'),
     h('form', { class: 'card stack', onsubmit: submitForm(async () => {
-      done(await api('/api/ai-key', { method: 'PUT', body: { key: key.value } }), 'Key saved. Photo recognition is on.');
+      done(await api('/api/ai-key', { method: 'PUT', body: { key: key.value } }), 'Key saved. AI is on.');
     }) }, field('API key', key), h('button', { class: 'btn primary', type: 'submit' }, 'Save key')),
-    h('p', { class: 'muted small' }, 'Photos you analyze are sent to that company.'),
+    h('p', { class: 'muted small' }, 'Photos you analyze and meals you type for the AI are sent to that company.'),
     saved && h('button', { class: 'btn plain del', type: 'button', onclick: (e) => act(e.currentTarget, async () => {
       done(await api('/api/ai-key', { method: 'DELETE' }), 'Key removed');
     }) }, 'Remove key')));
@@ -322,7 +322,7 @@ export async function settingsView() {
       row('ruler', 'Units', `${p.units.weight}, ${UNIT_LABEL[p.units.water]}`, unitsSheet),
       row('bell', 'Reminders', on ? `${on} on` : 'Off', () => sheet('Reminders', reminderForm(state.me.profile))),
       row('palette', 'Appearance', '', appearanceSheet),
-      row('camera', 'AI photo recognition', state.me.ai.configured ? 'On' : 'Off', () => aiSheet(refresh))),
+      row('spark', 'AI key', state.me.ai.configured ? 'On' : 'Off', () => aiSheet(refresh))),
     h('div', { class: 'list' },
       row('download', 'Export data', '', exportSheet),
       row('lock', 'Account', '', accountSheet)),

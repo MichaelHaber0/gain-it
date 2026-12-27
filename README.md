@@ -34,7 +34,7 @@ Other ways to get HTTPS: **Tailscale** (`tailscale serve 3000`, also works away 
 
 | Feature | Needs |
 |---|---|
-| Photo food recognition | Paste a Groq or Anthropic key in the app under **Settings → AI photo recognition**, or set `ANTHROPIC_API_KEY` / `GROQ_API_KEY` in `.env` (paid or free tier set by the provider) |
+| Photo food recognition | Paste a Groq or Anthropic key in the app under **Settings → AI key** (also turns on Quick AI add), or set `ANTHROPIC_API_KEY` / `GROQ_API_KEY` in `.env` (paid or free tier set by the provider) |
 | Barcode and branded search | Nothing. Uses Open Food Facts |
 | Everyday food search | Nothing. 7,000+ USDA foods are built in |
 | Push notifications | Nothing. Keys are generated on first run (needs HTTPS) |

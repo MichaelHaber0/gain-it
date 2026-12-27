@@ -31,6 +31,8 @@ export function startMocks() {
     }
     if (url.pathname === '/cgi/search.pl') return json(200, { products: [PRODUCTS['4006381333931']] });
     if (url.pathname === '/v1/messages') return json(200, { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [{ type: 'text', text: JSON.stringify(AI_REPLY) }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+    // A typed meal of "nothing edible" comes back empty, like the real thing.
+    if (raw.includes('nothing edible')) return json(200, { choices: [{ message: { content: '{"items":[],"notes":""}' } }] });
     if (url.pathname === '/openai/v1/chat/completions') return json(200, { choices: [{ message: { content: `<think>hm</think>\n${JSON.stringify(AI_REPLY)}` } }] });
     // Key check: made-up keys containing "good" are accepted.
     if (url.pathname === '/v1/models' || url.pathname === '/openai/v1/models') {

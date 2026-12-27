@@ -1,5 +1,6 @@
 // Food detail, logging, custom foods, quick add, entry editing and the Add screen.
 import { h, api, state, sheet, closeSheets, toast, act, submitForm, field, numberInput, select, mealSelect, segmented, confirmSheet, backLink, icon, empty, spinner, header, fmt, trim, today, defaultMeal, niceDate, MEALS, MEAL_NAMES } from './core.js';
+import { aiSheet } from './account.js';
 import { refresh } from './app.js';
 
 const UNIT_G = { g: 1, ml: 1, oz: 28.3495, lb: 453.592, floz: 29.5735 };
@@ -134,6 +135,57 @@ export function customFoodSheet({ food, copy = false, prefill = {}, onSaved } = 
         h('div', { class: 'grid3' }, names.slice(4).map(([k, label]) => field(label, n[k]))),
         field('Brand (optional)', f.brand), field('Barcode (optional)', f.barcode))),
     h('button', { class: 'btn primary block', type: 'submit' }, 'Save food')));
+}
+
+// Quick AI add: type what you had and it goes straight into the diary as an estimate.
+async function aiAdd(words, { meal, date }) {
+  const { entries } = await api('/api/ai-add', { method: 'POST', body: { text: words, meal, date } });
+  const kcal = entries.reduce((sum, e) => sum + e.kcal, 0);
+  toast(`Added ${entries.map((e) => e.name).join(', ')} · ≈${fmt(kcal)} kcal to ${MEAL_NAMES[meal].toLowerCase()}`, {
+    action: 'Undo',
+    onAction: () => act(null, async () => {
+      await Promise.all(entries.map((e) => api(`/api/entries/${e.id}`, { method: 'DELETE' })));
+      refresh();
+    }),
+  });
+  refresh();
+}
+
+function aiFields(send) {
+  const input = h('input', { required: true, maxlength: 300, placeholder: 'e.g. cereal and milk', 'aria-label': 'What did you have?', enterkeyhint: 'send', autocomplete: 'off' });
+  const button = h('button', { class: 'btn primary', type: 'submit' }, 'Add it');
+  const onsubmit = submitForm(async () => {
+    button.textContent = 'Adding…';
+    try {
+      await send(input.value);
+      input.value = '';
+    } finally {
+      button.textContent = 'Add it';
+    }
+  });
+  return { input, button, onsubmit };
+}
+
+// The one-line version on the Today screen. The meal follows the time of day.
+export function aiAddBar() {
+  if (!state.me.ai.configured) return h('button', { class: 'btn', type: 'button', onclick: () => aiSheet(refresh) }, 'Add your AI key to turn this on');
+  const f = aiFields((words) => aiAdd(words, target()));
+  return h('form', { class: 'ai-row', onsubmit: f.onsubmit }, f.input, f.button);
+}
+
+export function aiAddSheet(opts = {}) {
+  if (!state.me.ai.configured) return aiSheet(() => { refresh(); if (state.me.ai.configured) aiAddSheet(opts); });
+  const t = { ...target(), ...opts };
+  const meal = mealTabs(t.meal);
+  const f = aiFields(async (words) => {
+    await aiAdd(words, { meal: meal.value, date: t.date });
+    s.close();
+  });
+  const s = sheet('Quick AI add', h('form', { class: 'stack', onsubmit: f.onsubmit },
+    field('What did you have?', f.input), meal, f.button,
+    h('p', { class: 'small muted' }, 'Calories are an estimate. Tap the food in your diary to change it.')));
+  f.input.focus();
+  return s;
 }
 
 export function quickAddSheet(opts = {}) {
@@ -318,6 +370,7 @@ export async function addView({ query }) {
   return h('div', { class: 'stack' },
     backLink(...parent),
     header('Add food', pick),
+    h('button', { class: 'btn block', type: 'button', onclick: () => aiAddSheet({ meal: state.meal || meal, date }) }, icon('spark'), 'Quick AI add'),
     foodSearch({
       initial: query.get('q') || '',
       tabs: true,
