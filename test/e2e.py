@@ -1,0 +1,386 @@
+"""Browser test on an iPhone: every screen and main button in Safari's engine (WebKit),
+then live barcode scanning with a fake camera (Chromium, the only engine that can fake one).
+
+Run:  python3 test/e2e.py [screenshot-folder]      (needs: pip install playwright pillow, and ffmpeg)
+Food database and AI calls go to local stand-ins (test/mocks.js).
+"""
+import os, re, shutil, subprocess, sys, tempfile, traceback
+from PIL import Image, ImageDraw
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = 3217
+BASE = f'http://127.0.0.1:{PORT}'
+TMP = tempfile.mkdtemp(prefix='gainit-e2e-')
+SHOTS = sys.argv[1] if len(sys.argv) > 1 else os.path.join(TMP, 'shots')
+os.makedirs(SHOTS, exist_ok=True)
+expect.set_options(timeout=8000)
+
+def ean13_image(code, path):
+    L = ['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011']
+    G = ['0100111','0110011','0011011','0100001','0011101','0111001','0000101','0010001','0001001','0010111']
+    R = [''.join('1' if c == '0' else '0' for c in x) for x in L]
+    P = ['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL']
+    d = [int(c) for c in code]
+    bits = '101' + ''.join((L if P[d[0]][i] == 'L' else G)[d[i + 1]] for i in range(6)) + '01010' + ''.join(R[x] for x in d[7:]) + '101'
+    im = Image.new('RGB', (1280, 720), 'white'); dr = ImageDraw.Draw(im)
+    x = (1280 - 95 * 6) // 2
+    for i, b in enumerate(bits):
+        if b == '1': dr.rectangle([x + i * 6, 220, x + i * 6 + 5, 500], fill='black')
+    im.save(path)
+
+ean13_image('4006381333931', f'{TMP}/bar.png')
+ean13_image('7622210449283', f'{TMP}/unknown.png')
+subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-loop', '1', '-i', f'{TMP}/bar.png', '-t', '2', '-r', '10', '-pix_fmt', 'yuv420p', f'{TMP}/cam.y4m'], check=True)
+Image.new('RGB', (900, 700), (180, 120, 60)).save(f'{TMP}/meal.jpg')
+
+def start_server():
+    env = {**os.environ, 'DB_FILE': f'{TMP}/app.db', 'PORT': str(PORT)}
+    p = subprocess.Popen(['node', '--disable-warning=ExperimentalWarning', 'test/e2e-server.js'], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline().strip() == 'ready'
+    return p
+
+errors, passed = [], []
+
+def step(name):
+    passed.append(name); print('ok -', name, flush=True)
+
+def shot(page, name):
+    page.wait_for_timeout(450)
+    page.screenshot(path=f'{SHOTS}/{name}.png', scale='css' if name.startswith('size-') else 'device')
+
+def fits(page, where):
+    over = page.evaluate('document.documentElement.scrollWidth - window.innerWidth')
+    assert over <= 0, f'{where}: page is {over}px wider than the screen'
+
+def go(page, path):
+    page.goto(f'{BASE}/{path}')
+    page.wait_for_selector('#view > *:not(.spinner)')
+
+def toast(page, text):
+    expect(page.locator('#toasts')).to_contain_text(text)
+
+def closed(page):
+    expect(page.locator('.overlay')).to_have_count(0)
+
+def btn(scope, name, exact=True):
+    return scope.get_by_role('button', name=name, exact=exact)
+
+def run(page):
+    sheet = lambda: page.locator('.sheet').last
+    row = lambda text: page.locator('#view .item', has_text=text).first
+    close = lambda: (btn(sheet(), 'Close').click(), closed(page))
+    add_to = re.compile('^Add to ')
+
+    # ---- account and onboarding
+    page.goto(BASE); page.wait_for_selector('form.auth'); shot(page, '00-sign-in')
+    page.fill('[name=email]', 'me@example.test'); page.fill('[name=password]', 'testpass-123')
+    page.locator('button[type=submit]').click()
+    page.wait_for_url('**/#/onboarding')
+    btn(page, 'Continue').click()
+    page.fill('[name=age]', '28'); page.select_option('[name=sex]', 'male'); page.fill('[name=feet]', '5'); page.fill('[name=inches]', '11')
+    btn(page, 'Continue').click()
+    page.fill('[name=weight]', '150'); page.fill('[name=target]', '170')
+    btn(page, 'Back').click(); expect(page.locator('[name=age]')).to_have_value('28'); btn(page, 'Continue').click()
+    expect(page.locator('[name=weight]')).to_have_value('150')
+    btn(page, 'Continue').click()
+    page.select_option('[name=activity]', 'moderate'); page.select_option('[name=objective]', 'gain')
+    btn(page, 'Continue').click()
+    expect(page.locator('[name=water]')).not_to_have_value('')
+    btn(page, 'Continue').click()
+    calories = int(page.input_value('[name=calories]'))
+    assert 2500 < calories < 3600, calories
+    shot(page, '01-targets'); fits(page, 'onboarding')
+    btn(page, 'Start tracking').click()
+    page.wait_for_url('**/#/home')
+    expect(page.locator('[data-remaining]')).to_have_text(f'{calories:,}')
+    expect(page.locator('[data-tip]')).to_be_visible(); btn(page, 'Dismiss tip').click(); expect(page.locator('[data-tip]')).to_have_count(0)
+    step('register, onboarding, Back keeps values, Today shows the calculated goal, Home Screen tip')
+
+    # ---- water and weight
+    water = page.locator('[data-water-total]')
+    page.click('[data-water="16"]'); expect(water).to_contain_text('16 fl oz of')
+    page.click('#toasts button'); expect(water).to_have_text(re.compile(r'^0 fl oz of'))
+    page.click('[data-water="24"]'); expect(water).to_have_text(re.compile(r'^24 fl oz of'))
+    btn(page, 'Add').click(); shot(page, '02-add-menu'); btn(sheet(), 'Log weight').click()
+    sheet().get_by_label('Weight', exact=True).fill('151'); btn(sheet(), 'Save weight').click(); closed(page)
+    expect(page.locator('[data-weight-card]')).to_contain_text('151 lb')
+    step('water quick add and undo, weigh-in from the + menu')
+
+    # ---- search, quick plus, detail sheet, units, favorite
+    go(page, '#/add?meal=breakfast')
+    expect(page.locator('[data-food="Banana"]')).to_be_visible()
+    btn(page, 'Quick add Banana').click(); toast(page, 'Added to breakfast')
+    page.get_by_label('Search foods').fill('chicken breast')
+    page.locator('[data-food="Chicken breast, cooked"]').click()
+    expect(sheet().locator('[data-n=kcal]')).to_have_text('284')
+    btn(sheet(), 'More').click(); expect(sheet().locator('[name=qty]')).to_have_value('1.5'); btn(sheet(), 'Less').click()
+    expect(sheet().locator('[data-n=kcal]')).to_have_text('284')
+    sheet().locator('select[name=unit]').select_option('oz'); expect(sheet().locator('[name=qty]')).to_have_value('6.07')
+    sheet().locator('[name=qty]').fill('8'); expect(sheet().locator('[data-n=kcal]')).to_have_text('374')
+    expect(sheet()).to_contain_text('Sodium')
+    btn(sheet(), 'Favorite').click(); toast(page, 'Saved to favorites')
+    btn(sheet(), 'Lunch').click()
+    shot(page, '03-food'); fits(page, 'food sheet')
+    expect(btn(sheet(), 'Add to Lunch')).to_be_in_viewport()
+    btn(sheet(), 'Add to Lunch').click(); closed(page)
+    page.get_by_label('Search foods').fill('')
+    btn(page, 'Favorites').click(); expect(page.locator('[data-food="Chicken breast, cooked"]')).to_be_visible()
+    btn(page, 'Suggested').click(); expect(page.locator('#view h2', has_text='Recent')).to_be_visible()
+    step('search, one-tap add, amount stepper, units, favorite, recent')
+
+    # ---- category browsing and branded search
+    btn(page, 'Fruit').click(); expect(page.locator('#view .list .item').first).to_be_visible()
+    btn(page, 'Fruit ✕').click()
+    page.get_by_label('Search foods').fill('protein bar'); page.locator('[data-branded]').click()
+    expect(page.locator('[data-food="Test Protein Bar"]')).to_be_visible()
+    page.get_by_label('Search foods').fill('')
+    step('categories and branded product search')
+
+    # ---- custom food, edit it, quick add
+    btn(page, 'Create a food').click()
+    for label, value in [('Name', 'Mass shake'), ('Serving name', '1 bottle'), ('Serving size (g or ml)', '500'), ('Calories', '900'), ('Protein (g)', '50'), ('Carbs (g)', '110'), ('Fat (g)', '28')]:
+        sheet().get_by_label(label, exact=True).fill(value)
+    sheet().get_by_label('This is a drink').check()
+    btn(sheet(), 'Save food').click()
+    expect(sheet().locator('[data-n=kcal]')).to_have_text('900')
+    sheet().locator('summary').click(); btn(sheet(), 'Edit food').click(); sheet().get_by_label('Calories', exact=True).fill('950'); btn(sheet(), 'Save food').click()
+    expect(sheet().locator('[data-n=kcal]')).to_have_text('950')
+    btn(sheet(), add_to).click(); closed(page)
+    btn(page, 'My foods').click(); expect(page.locator('[data-food="Mass shake"]')).to_be_visible()
+    btn(page, 'Quick add calories').click(); sheet().get_by_label('What did you have?').fill('Deli sandwich'); sheet().get_by_label('Calories', exact=True).fill('600'); sheet().get_by_label('Protein (g)').fill('30')
+    btn(sheet(), 'Add to diary').click(); closed(page)
+    step('custom food create and edit, quick add')
+
+    # ---- barcode in Safari: from a photo, typed number, unknown product
+    go(page, '#/scan?meal=snack')
+    page.get_by_label('Scan from a photo').set_input_files(f'{TMP}/bar.png')
+    expect(sheet().locator('h3')).to_have_text('Test Protein Bar', timeout=20000)
+    expect(sheet().locator('[data-n=kcal]')).to_have_text('228')
+    shot(page, '04-scanned')
+    sheet().locator('[name=qty]').fill('2'); expect(sheet().locator('[data-n=kcal]')).to_have_text('456')
+    btn(sheet(), add_to).click(); closed(page)
+    page.get_by_label('Scan from a photo').set_input_files(f'{TMP}/unknown.png')
+    expect(page.locator('[data-status]')).to_contain_text("isn't in the database")
+    btn(page, 'Create this product').click()
+    expect(sheet().get_by_label('Barcode (optional)')).to_have_value('7622210449283')
+    sheet().get_by_label('Name', exact=True).fill('Corner store cookie'); sheet().get_by_label('Calories', exact=True).fill('210')
+    btn(sheet(), 'Save food').click(); close()
+    btn(page, 'Type it').click(); page.get_by_label('Barcode number').fill('7622210449283'); btn(page, 'Look up').click()
+    expect(sheet().locator('h3')).to_have_text('Corner store cookie'); close()
+    expect(page.locator('#view [data-food="Test Protein Bar"]')).to_be_visible()
+    shot(page, '05-scan'); fits(page, 'scan')
+    step('Safari barcode reader: from a photo and by number, unknown code, scan history')
+
+    # ---- photo recognition: review, correct, confirm
+    go(page, '#/photo?meal=dinner')
+    page.get_by_label('Choose photo').set_input_files(f'{TMP}/meal.jpg')
+    btn(page, 'Analyze photo').click()
+    cards = page.locator('[data-estimate]')
+    expect(cards).to_have_count(2)
+    expect(cards.first).to_contain_text('estimate')
+    expect(page.locator('#view')).to_contain_text('not measurements')
+    cards.first.get_by_label('Portion weight').fill('300'); expect(cards.first.get_by_label('Calories', exact=True)).to_have_value('496')
+    btn(cards.nth(1), 'Swap for a database food').click()
+    sheet().get_by_label('Search foods').fill('brown rice'); sheet().locator('[data-food="Brown rice, cooked"]').click()
+    expect(cards.nth(1).get_by_label('Food name')).to_have_value('Brown rice, cooked')
+    shot(page, '06-photo'); fits(page, 'photo')
+    assert not page.evaluate("fetch('/api/day?date='+new Date().toLocaleDateString('en-CA')).then(r=>r.json()).then(d=>d.entries.some(e=>e.estimated))"), 'nothing may be logged before confirming'
+    btn(page, 'Confirm and save').click()
+    page.wait_for_url('**/#/diary**')
+    expect(page.locator('[data-entry="Grilled chicken"]')).to_be_visible()
+    step('photo estimate: review, rescale, swap food, confirm')
+
+    # ---- diary: edit, duplicate, move, delete, days, meals
+    kcal = page.locator('[data-total=kcal]')
+    total = lambda: int(kcal.inner_text().replace(',', ''))
+    before = total()
+    page.locator('[data-entry="Banana"]').click(); sheet().get_by_label('Amount', exact=True).fill('2'); btn(sheet(), 'Save changes').click(); closed(page)
+    expect(kcal).not_to_have_text(f'{before:,}')
+    assert total() > before
+    page.locator('[data-entry="Banana"]').click(); btn(sheet(), 'Duplicate').click(); closed(page)
+    expect(page.locator('[data-entry="Banana"]')).to_have_count(2)
+    page.locator('[data-entry="Banana"]').last.click(); btn(sheet(), 'Snacks').click(); btn(sheet(), 'Save changes').click(); closed(page)
+    expect(page.locator('[data-meal=snack] [data-entry="Banana"]')).to_have_count(1)
+    page.locator('[data-meal=snack] [data-entry="Banana"]').click(); btn(sheet(), 'Delete').click(); closed(page)
+    expect(page.locator('[data-entry="Banana"]')).to_have_count(1)
+    page.click('#toasts button'); expect(page.locator('[data-entry="Banana"]')).to_have_count(2)
+    page.locator('[data-entry="Deli sandwich"]').click(); sheet().locator('summary').click(); sheet().get_by_label('Calories', exact=True).fill('650'); btn(sheet(), 'Save changes').click(); closed(page)
+    expect(page.locator('[data-entry="Deli sandwich"]')).to_contain_text('650')
+    shot(page, '07-diary'); fits(page, 'diary')
+    btn(page, 'Lunch options').click(); sheet().locator('.item', has_text='Save as meal').click()
+    sheet().get_by_label('Meal name').fill('Chicken lunch'); btn(sheet(), 'Save meal').click(); closed(page)
+    btn(page, 'Previous day').click(); expect(kcal).to_have_text('0')
+    btn(page, 'Lunch options').click(); sheet().locator('.item', has_text='Add saved meal').click(); sheet().locator('.item', has_text='Chicken lunch').click(); closed(page)
+    expect(kcal).to_have_text('374')
+    btn(page, 'Next day').click(); expect(page.locator('[data-day]')).to_have_text('Today')
+    step('diary edit, duplicate, move, delete + undo, correction, save meal, previous day')
+
+    # ---- recipes
+    go(page, '#/meals'); page.locator('a.btn', has_text='New meal or recipe').click()
+    page.get_by_label('Name', exact=True).fill('PB oat bowl'); page.get_by_label('Servings this makes').fill('2')
+    for food in ['Oats, dry', 'Peanut butter']:
+        btn(page, 'Add ingredient').click(); sheet().get_by_label('Search foods').fill(food); sheet().locator(f'[data-food="{food}"]').click(); closed(page)
+    page.get_by_label('Oats, dry grams').fill('100')
+    total_kcal = int(page.locator('[data-total="Total-kcal"]').inner_text().replace(',', ''))
+    per = int(page.locator('[data-total="Per serving-kcal"]').inner_text().replace(',', ''))
+    assert total_kcal > 500 and abs(per * 2 - total_kcal) <= 1, (total_kcal, per)
+    shot(page, '08-recipe'); fits(page, 'recipe')
+    btn(page, 'Save').click(); page.wait_for_url('**/#/meals')
+    page.locator('[data-recipe="PB oat bowl"]').click(); btn(sheet(), 'Add to diary').click(); closed(page)
+    page.locator('[data-recipe="PB oat bowl"]').click(); sheet().locator('a', has_text='Edit').click()
+    page.get_by_label('Name', exact=True).fill('PB oats'); btn(page, 'Save').click()
+    page.locator('[data-recipe="PB oats"]').click(); btn(sheet(), 'Delete').click(); btn(sheet(), 'Delete').click()
+    expect(page.locator('[data-recipe="PB oats"]')).to_have_count(0); closed(page)
+    expect(page.locator('[data-recipe="Chicken lunch"]')).to_be_visible()
+    step('recipe from ingredients, log, rename, delete')
+
+    # ---- water screen
+    go(page, '#/water')
+    btn(page, 'Custom amount').click(); sheet().get_by_label('Custom amount').fill('1'); sheet().get_by_label('Unit').select_option('l'); btn(sheet(), 'Add water').click(); closed(page); toast(page, 'of water')
+    expect(btn(page, 'Delete water entry')).to_have_count(2)
+    btn(page, 'Delete water entry').first.click(); expect(btn(page, 'Delete water entry')).to_have_count(1)
+    row('Daily goal').click(); sheet().get_by_label('Daily water goal').fill('100'); btn(sheet(), 'Save goal').click(); closed(page)
+    expect(page.locator('#view')).to_contain_text('of 100 fl oz')
+    row('Daily goal').click(); expect(sheet().get_by_label('Daily water goal')).to_have_value('100'); close()
+    shot(page, '09-water'); fits(page, 'water')
+    step('water custom amount, delete, goal, history')
+
+    # ---- weight screen
+    go(page, '#/weight')
+    yesterday = page.evaluate("new Date(Date.now()-86400000).toLocaleDateString('en-CA')")
+    btn(page, 'Log weight').click(); sheet().get_by_label('Weight', exact=True).fill('149'); sheet().get_by_label('Date', exact=True).fill(yesterday); btn(sheet(), 'Save weight').click(); closed(page); toast(page, 'Weight saved')
+    row('Weight goal').click(); sheet().get_by_label('Starting weight').fill('149'); sheet().get_by_label('Target change').fill('20')
+    expect(sheet().get_by_label('Target weight')).to_have_value('169')
+    btn(sheet(), 'Save target').click(); closed(page); toast(page, 'Target saved')
+    expect(page.locator('[data-change]')).to_have_text('+2 lb')
+    expect(page.locator('[data-progress]')).to_contain_text('10% of the way')
+    expect(page.locator('svg[aria-label="Body weight over time"] circle')).to_have_count(2)
+    shot(page, '10-weight'); fits(page, 'weight')
+    step('weight log by date, target by gain amount, chart, progress')
+
+    # ---- statistics
+    go(page, '#/stats')
+    expect(page.locator('[data-stat=kcal]')).not_to_have_text('—')
+    shot(page, '11-stats'); fits(page, 'stats')
+    page.locator('summary', has_text='More detail').click()
+    for label in ['Month', '3 mo', 'Year', 'Custom']:
+        btn(page, label).click(); expect(page.locator('h3', has_text='Goal completion')).to_be_visible()
+    page.get_by_label('From').fill(yesterday); btn(page, 'Apply').click()
+    expect(page.locator('#view')).to_contain_text('of 2 days')
+    btn(page, 'Week').click(); expect(page.locator('#view')).to_contain_text('of 7 days')
+    fits(page, 'stats detail')
+    step('statistics ranges, charts, weekly and monthly, history')
+
+    # ---- add menu, navigation, swipe to close
+    go(page, '#/home'); shot(page, '12-today'); fits(page, 'home')
+    btn(page, 'Add').click()
+    page.wait_for_timeout(500)  # let the sheet finish sliding up
+    box = page.locator('.grab').bounding_box()
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + 8); page.mouse.down(); page.mouse.move(box['x'] + box['width'] / 2, box['y'] + 220, steps=8); page.mouse.up()
+    closed(page)
+    btn(page, 'Add').click(); btn(sheet(), 'Scan barcode').click(); page.wait_for_url('**/#/scan'); closed(page)
+    for label, url in [('Today', 'home'), ('Diary', 'diary'), ('Progress', 'stats'), ('Settings', 'settings')]:
+        page.locator('#nav a', has_text=label).click(); page.wait_for_url(f'**/#/{url}**'); expect(page.locator('#view h1')).to_be_visible(); fits(page, url)
+    row('Meals & recipes').click(); page.wait_for_url('**/#/meals'); page.locator('a.back').click(); page.wait_for_url('**/#/settings')
+    page.locator('#nav a', has_text='Progress').click(); btn(page, 'Water').click(); page.wait_for_url('**/#/water'); btn(page, 'Weight').click(); page.wait_for_url('**/#/weight')
+    step('+ menu, swipe down to close, tab bar, back links')
+
+    # ---- settings
+    go(page, '#/settings'); shot(page, '13-settings'); fits(page, 'settings')
+    row('Profile').click(); sheet().locator('[name=activity]').select_option('very'); btn(sheet(), 'Save profile').click(); closed(page); toast(page, 'Profile saved')
+    row('Daily goals').click(); expect(sheet().locator('[name=calories]')).not_to_have_value(str(calories))
+    sheet().locator('[name=protein]').fill('190'); btn(sheet(), 'Save goals').click(); closed(page); toast(page, 'Goals saved')
+    row('Daily goals').click(); expect(sheet()).to_contain_text('yours')
+    btn(sheet(), 'Reset to calculated').click(); closed(page); toast(page, 'Back to calculated')
+    row('Daily goals').click(); expect(sheet().locator('[name=protein]')).not_to_have_value('190'); close()
+    row('Units').click(); btn(sheet(), 'Kilograms').click(); btn(sheet(), 'ml').click(); btn(sheet(), 'Save units').click(); closed(page); toast(page, 'Units saved')
+    row('Profile').click(); expect(sheet().get_by_label('Weight (kg)')).to_be_visible(); close()
+    row('Appearance').click(); btn(sheet(), 'Blue').click(); toast(page, 'Theme saved'); expect(page.locator('html')).to_have_attribute('data-accent', 'blue')
+    btn(sheet(), 'Pure black').click(); expect(page.locator('html')).to_have_attribute('data-bg', 'black')
+    btn(sheet(), 'Lime').click(); expect(page.locator('html')).to_have_attribute('data-accent', 'lime'); close()
+    row('Reminders').click(); sheet().locator('[name=water]').check(); sheet().locator('[name=meals]').check(); btn(sheet(), 'Save reminders').click(); closed(page); toast(page, 'Reminders saved')
+    page.reload(); row('Reminders').click(); expect(sheet().locator('[name=meals]')).to_be_checked()
+    # A reminder set for this minute appears in the app (water is still below target today).
+    sheet().get_by_label('Water from').fill(page.evaluate("new Date().toTimeString().slice(0, 5)"))
+    sheet().get_by_label('Water until').fill('23:59')
+    btn(sheet(), 'Save reminders').click(); closed(page); toast(page, 'Reminders saved')
+    page.reload(); row('Reminders').wait_for(); toast(page, 'Time for water')
+    row('Reminders').click(); btn(sheet(), 'Send a test notification').click(); toast(page, 'No device is subscribed'); close()
+    row('Export data').click()
+    for label, ext in [('Everything (JSON)', '.json'), ('Food (CSV)', '.csv'), ('Water (CSV)', '.csv'), ('Weight (CSV)', '.csv')]:
+        with page.expect_download() as d:
+            sheet().locator('a', has_text=label).click()
+        assert d.value.suggested_filename.endswith(ext) and os.path.getsize(d.value.path()) > 10, label
+    close()
+    row('Account').click()
+    sheet().get_by_label('Current password').fill('testpass-123'); sheet().get_by_label('New password').fill('testpass-456'); btn(sheet(), 'Change password').click(); closed(page); toast(page, 'Password changed')
+    row('Account').click(); btn(sheet(), 'Sign out').click(); page.wait_for_url('**/#/login')
+    step('settings: profile, goals, reset, units, theme, reminders, exports, password, sign out')
+
+def layouts(page):
+    for w, hgt, tag in [(320, 568, 'zoomed'), (375, 667, 'se'), (393, 659, 'iphone15'), (430, 932, 'promax')]:
+        page.set_viewport_size({'width': w, 'height': hgt})
+        for path in ['home', 'diary', 'add', 'scan', 'photo', 'meals', 'meal/new', 'water', 'weight', 'stats', 'settings']:
+            go(page, f'#/{path}'); page.wait_for_timeout(350); fits(page, f'{path} at {w}px')
+            if path == 'home':
+                shot(page, f'size-{tag}-{path}')
+        go(page, '#/add'); page.locator('[data-food="Banana"]').first.click()
+        expect(btn(page.locator('.sheet'), re.compile('^Add to '))).to_be_in_viewport(); fits(page, f'food sheet at {w}px')
+        shot(page, f'size-{tag}-food'); btn(page.locator('.sheet'), 'Close').click()
+    step('no sideways scrolling on 11 screens at four iPhone sizes; Add button always on screen')
+
+def live_camera(p):
+    browser = p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', f'--use-file-for-fake-video-capture={TMP}/cam.y4m'])
+    context = browser.new_context(viewport={'width': 393, 'height': 659}, is_mobile=True, has_touch=True, permissions=['camera'], timezone_id='America/New_York')
+    page = context.new_page()
+    watch(page)
+    sign_in(page)
+    go(page, '#/scan?meal=snack')
+    sheet = page.locator('.sheet').last
+    expect(sheet.locator('h3')).to_have_text('Test Protein Bar', timeout=20000)
+    btn(sheet, re.compile('^Add to ')).click(); closed(page)
+    expect(btn(page, 'Scan another')).to_be_visible()
+    browser.close()
+    step('live camera opens by itself, reads the barcode, adds the product')
+
+def watch(page):
+    page.on('pageerror', lambda e: errors.append(f'page error: {e}'))
+    # The signed-out check and the deliberate unknown-barcode lookup return 401/404 on purpose.
+    page.on('console', lambda m: m.type == 'error' and not re.search(r'status of 40|40[14] \(', m.text) and errors.append(m.text))
+
+def sign_in(page):
+    page.goto(BASE); page.wait_for_selector('form.auth')
+    page.fill('[name=email]', 'me@example.test'); page.fill('[name=password]', 'testpass-456'); page.locator('button[type=submit]').click()
+    page.wait_for_url('**/#/home')
+
+server = start_server()
+try:
+    with sync_playwright() as p:
+        browser = p.webkit.launch()
+        context = browser.new_context(**{**p.devices['iPhone 15'], 'accept_downloads': True, 'timezone_id': 'America/New_York'})
+        page = context.new_page()
+        watch(page)
+        try:
+            run(page)
+            # Persistence: stop the server, start it again, sign back in.
+            page.wait_for_selector('form.auth')
+            server.terminate(); server.wait(); server = start_server()
+            sign_in(page)
+            go(page, '#/diary')
+            expect(page.locator('[data-entry="Test Protein Bar"]')).to_be_visible()
+            step('data still there after a server restart')
+            layouts(page)
+            live_camera(p)
+        except Exception:
+            shot(page, 'FAILED'); traceback.print_exc(); errors.append('test stopped')
+        browser.close()
+finally:
+    server.terminate()
+    if len(sys.argv) > 1:
+        shutil.rmtree(TMP, ignore_errors=True)
+
+print(f'\n{len(passed)} steps passed, {len(errors)} problems')
+for e in errors:
+    print(' -', e)
+sys.exit(1 if errors else 0)

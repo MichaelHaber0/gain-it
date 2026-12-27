@@ -1,0 +1,131 @@
+import { h, api, state, icon, spinner, toast, sheet, closeSheets, toMl, units } from './core.js';
+import { homeView, diaryView, waterView, weightView, statsView, weightSheet, addWater, QUICK_WATER, SHORT_UNIT } from './pages.js';
+import { addView, quickAddSheet } from './food.js';
+import { scanView, photoView, leaveScanner } from './scan.js';
+import { mealsView, mealEditView } from './meals.js';
+import { loginView, onboardingView, settingsView } from './account.js';
+
+const ROUTES = {
+  home: homeView, diary: diaryView, add: addView, scan: scanView, photo: photoView, meals: mealsView, meal: mealEditView,
+  water: waterView, weight: weightView, stats: statsView, settings: settingsView, login: loginView, onboarding: onboardingView,
+};
+// Which tab stays lit on each screen.
+const TAB = { home: 'home', add: 'home', scan: 'home', photo: 'home', diary: 'diary', stats: 'stats', weight: 'stats', water: 'stats', settings: 'settings', meals: 'settings', meal: 'settings' };
+const view = document.getElementById('view');
+const nav = document.getElementById('nav');
+let token = 0;
+
+export function applyTheme() {
+  const theme = state.me?.profile.theme || { accent: 'lime', bg: 'charcoal' };
+  document.documentElement.dataset.accent = theme.accent;
+  document.documentElement.dataset.bg = theme.bg;
+  document.querySelector('meta[name=theme-color]').content = theme.bg === 'black' ? '#000000' : '#0d0d0f';
+}
+
+function parseHash() {
+  const [path, search = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  const [name, param] = path.split('/');
+  return { name: ROUTES[name] ? name : 'home', param, query: new URLSearchParams(search) };
+}
+
+function addMenu() {
+  const go = (hash) => () => { closeSheets(); location.hash = hash; };
+  const then = (fn) => () => { closeSheets(); fn(); };
+  const tile = (ic, label, onclick) => h('button', { class: 'quick', onclick }, icon(ic), label);
+  const row = (ic, label, onclick) => h('button', { class: 'item', onclick }, h('span', { class: 'tile' }, icon(ic)), h('span', { class: 'grow name' }, label), icon('right'));
+  sheet('Add', h('div', { class: 'stack' },
+    h('div', { class: 'grid2' },
+      tile('search', 'Search food', go('#/add')),
+      tile('scan', 'Scan barcode', go('#/scan')),
+      tile('camera', 'Photo of meal', go('#/photo')),
+      tile('bolt', 'Quick add', then(() => quickAddSheet()))),
+    h('div', { class: 'card stack' },
+      h('h3', null, 'Water'),
+      h('div', { class: 'grid4' }, QUICK_WATER().map((v) => h('button', { class: 'btn sm', onclick: then(() => addWater(toMl(v)).catch((e) => toast(e.message, { error: true }))) }, `+${v} ${SHORT_UNIT[units().water]}`)))),
+    h('div', { class: 'list' },
+      row('meals', 'Saved meals', go('#/meals')),
+      row('scale', 'Log weight', then(() => weightSheet())))));
+}
+
+function drawNav(current) {
+  const link = (name, label, ic) => h('a', { href: `#/${name}`, 'aria-current': TAB[current] === name ? 'page' : null }, icon(ic || name), label);
+  nav.replaceChildren(
+    link('home', 'Today'), link('diary', 'Diary'),
+    h('button', { class: 'fab', 'aria-label': 'Add', onclick: addMenu }, h('span', null, icon('plus'))),
+    link('stats', 'Progress'), link('settings', 'Settings', 'gear'));
+}
+
+async function render({ keepScroll = false } = {}) {
+  const mine = ++token;
+  const route = parseHash();
+  if (!state.me && route.name !== 'login') { location.hash = '#/login'; return; }
+  if (state.me && !state.me.profile.onboarded && route.name !== 'onboarding') { location.hash = '#/onboarding'; return; }
+  if (state.me?.profile.onboarded && (route.name === 'login' || route.name === 'onboarding')) { location.hash = '#/home'; return; }
+  const bare = route.name === 'login' || route.name === 'onboarding';
+  nav.hidden = bare;
+  if (!bare) drawNav(route.name);
+  // A day or meal picked in the diary only applies to the screens reached from it.
+  if (!['diary', 'add', 'scan', 'photo', 'meals', 'meal'].includes(route.name)) { state.date = null; state.meal = null; }
+  const scroll = window.scrollY;
+  const wait = keepScroll ? null : setTimeout(() => mine === token && view.replaceChildren(spinner()), 150);
+  try {
+    const el = await ROUTES[route.name](route);
+    clearTimeout(wait);
+    if (mine !== token) return;
+    view.replaceChildren(el);
+    if (keepScroll) { el.style.animation = 'none'; window.scrollTo(0, scroll); } else window.scrollTo(0, 0);
+  } catch (err) {
+    clearTimeout(wait);
+    if (mine !== token || err.status === 401) return;
+    view.replaceChildren(h('div', { class: 'stack' }, h('div', { class: 'card stack' }, h('p', null, err.message), h('button', { class: 'btn', onclick: () => render() }, 'Try again'))));
+  }
+}
+
+// Re-draw after a change. Screens with unsaved work (add, scan, photo, meal editor) are left in place.
+export function refresh() {
+  if (!['add', 'scan', 'photo', 'meal', 'onboarding'].includes(parseHash().name)) render({ keepScroll: true });
+}
+
+async function checkReminders() {
+  if (!state.me?.profile.onboarded || document.hidden) return;
+  try {
+    const { reminders } = await api('/api/reminders/due');
+    for (const r of reminders) {
+      toast(`${r.title} — ${r.body}`, { action: 'Open', onAction: () => { location.hash = r.url; } });
+      if (window.Notification?.permission === 'granted') {
+        const reg = await navigator.serviceWorker?.getRegistration();
+        reg?.showNotification(r.title, { body: r.body, data: { url: r.url }, icon: '/icons/icon-192.png' });
+      }
+    }
+  } catch { /* offline: try again next minute */ }
+}
+
+async function start() {
+  view.replaceChildren(spinner());
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  try {
+    state.me = await api('/api/me');
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (state.me.profile.onboarded && state.me.profile.timezone !== zone) state.me = await api('/api/profile', { method: 'PUT', body: { timezone: zone } });
+  } catch (err) {
+    if (err.status !== 401) {
+      view.replaceChildren(h('div', { class: 'card stack' }, h('p', null, err.message), h('button', { class: 'btn', onclick: () => location.reload() }, 'Try again')));
+      return;
+    }
+  }
+  applyTheme();
+  window.addEventListener('hashchange', () => { closeSheets(); leaveScanner(); render(); });
+  window.addEventListener('pagehide', leaveScanner);
+  // Coming back to the app from the home screen shows today's numbers, not yesterday's.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (!document.getElementById('sheets').children.length && ['home', 'water', 'weight', 'stats'].includes(parseHash().name)) render({ keepScroll: true });
+    checkReminders();
+  });
+  setInterval(checkReminders, 60000);
+  if (!location.hash) history.replaceState(null, '', '#/home');
+  render();
+  checkReminders();
+}
+
+start();
