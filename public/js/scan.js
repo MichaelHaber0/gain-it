@@ -210,9 +210,9 @@ function estimateCard(item) {
     h('div', { class: 'row' }, h('div', { class: 'grow' }, name), include),
     h('div', { class: 'row between wrap' }, badge, note),
     h('div', { class: 'grid2' }, field(item.liquid ? 'Amount (ml)' : 'Portion (g)', grams), field('Calories', inputs.kcal)),
-    h('div', { class: 'grid3' }, field('Protein (g)', inputs.protein), field('Carbs (g)', inputs.carbs), field('Fat (g)', inputs.fat)),
-    h('details', null, h('summary', null, 'Fiber, sugar, sodium'),
-      h('div', { class: 'grid3' }, field('Fiber (g)', inputs.fiber), field('Sugar (g)', inputs.sugar), field('Sodium (mg)', inputs.sodium))),
+    h('div', { class: 'grid2' }, field('Protein (g)', inputs.protein), field('Carbs (g)', inputs.carbs), field('Fat (g)', inputs.fat), field('Sugar (g)', inputs.sugar)),
+    h('details', null, h('summary', null, 'Fiber, sodium'),
+      h('div', { class: 'grid2' }, field('Fiber (g)', inputs.fiber), field('Sodium (mg)', inputs.sodium))),
     match);
   el.read = () => include.checked && {
     name: name.value.trim() || item.name, grams: Number(grams.value), liquid: item.liquid, portion: item.portion, source: 'ai',

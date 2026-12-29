@@ -15,8 +15,8 @@ export function nutritionPanel(per100, grams) {
   const unit = (n, d, u) => (v(n, d) === '—' ? '—' : `${v(n, d)}${u}`);
   return h('div', { class: 'card stack center' },
     h('div', null, h('div', { class: 'huge', 'data-n': 'kcal' }, v('kcal', 0)), h('div', { class: 'muted' }, 'calories')),
-    h('div', { class: 'grid3' }, [['protein', 'Protein'], ['carbs', 'Carbs'], ['fat', 'Fat']].map(([k, label]) => h('div', { class: 'stat' }, h('b', { 'data-n': k }, unit(k, 1, 'g')), h('span', null, label)))),
-    h('p', { class: 'small muted' }, `Fiber ${unit('fiber', 1, ' g')} · Sugar ${unit('sugar', 1, ' g')} · Sodium ${unit('sodium', 0, ' mg')}`));
+    h('div', { class: 'grid4' }, [['protein', 'Protein'], ['carbs', 'Carbs'], ['fat', 'Fat'], ['sugar', 'Sugar']].map(([k, label]) => h('div', { class: 'stat' }, h('b', { 'data-n': k }, unit(k, 1, 'g')), h('span', null, label)))),
+    h('p', { class: 'small muted' }, `Fiber ${unit('fiber', 1, ' g')} · Sodium ${unit('sodium', 0, ' mg')}`));
 }
 
 // Amount with − and + buttons, plus the unit picker. Switching units keeps the same quantity of food.
@@ -141,7 +141,8 @@ export function customFoodSheet({ food, copy = false, prefill = {}, onSaved } = 
 async function aiAdd(words, { meal, date }) {
   const { entries } = await api('/api/ai-add', { method: 'POST', body: { text: words, meal, date } });
   const kcal = entries.reduce((sum, e) => sum + e.kcal, 0);
-  toast(`Added ${entries.map((e) => e.name).join(', ')} · ≈${fmt(kcal)} kcal to ${MEAL_NAMES[meal].toLowerCase()}`, {
+  const sugar = entries.reduce((sum, e) => sum + (e.sugar || 0), 0);
+  toast(`Added ${entries.map((e) => e.name).join(', ')} · ≈${fmt(kcal)} kcal, ${fmt(sugar)} g sugar to ${MEAL_NAMES[meal].toLowerCase()}`, {
     action: 'Undo',
     onAction: () => act(null, async () => {
       await Promise.all(entries.map((e) => api(`/api/entries/${e.id}`, { method: 'DELETE' })));
@@ -191,7 +192,7 @@ export function aiAddSheet(opts = {}) {
 export function quickAddSheet(opts = {}) {
   const t = { ...target(), ...opts };
   const name = h('input', { required: true, maxlength: 150, placeholder: 'e.g. Restaurant burger' });
-  const inputs = Object.fromEntries(['kcal', 'protein', 'carbs', 'fat'].map((k) => [k, numberInput({ required: k === 'kcal' })]));
+  const inputs = Object.fromEntries(['kcal', 'protein', 'carbs', 'fat', 'sugar'].map((k) => [k, numberInput({ required: k === 'kcal' })]));
   const meal = mealTabs(t.meal);
   const s = sheet('Quick add', h('form', { class: 'stack', onsubmit: submitForm(async () => {
     const quick = { name: name.value, ...Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value])) };
@@ -201,7 +202,7 @@ export function quickAddSheet(opts = {}) {
     refresh();
   }) },
     field('What did you have?', name),
-    h('div', { class: 'grid2' }, field('Calories', inputs.kcal), field('Protein (g)', inputs.protein), field('Carbs (g)', inputs.carbs), field('Fat (g)', inputs.fat)),
+    h('div', { class: 'grid2' }, field('Calories', inputs.kcal), field('Protein (g)', inputs.protein), field('Carbs (g)', inputs.carbs), field('Fat (g)', inputs.fat), field('Sugar (g)', inputs.sugar)),
     meal,
     h('button', { class: 'btn primary block', type: 'submit' }, 'Add to diary')));
 }
@@ -210,7 +211,7 @@ export function entrySheet(entry) {
   const per100 = Object.fromEntries(NUTRIENTS.map((n) => [n, entry[n] === null ? null : (entry[n] * 100) / entry.grams]));
   const liquid = ['ml', 'floz'].includes(entry.unit);
   const name = h('input', { value: entry.name, required: true, maxlength: 150, 'aria-label': 'Name' });
-  const overrides = Object.fromEntries(['kcal', 'protein', 'carbs', 'fat'].map((k) => [k, numberInput({ value: trim(entry[k], 1), name: k })]));
+  const overrides = Object.fromEntries(['kcal', 'protein', 'carbs', 'fat', 'sugar'].map((k) => [k, numberInput({ value: trim(entry[k], 1), name: k })]));
   let edited = false;
   const panel = h('div');
   const amount = amountPicker({ serving_g: entry.serving_g, serving_label: entry.serving_label, liquid }, entry.qty, entry.unit, () => rescale());
@@ -218,7 +219,7 @@ export function entrySheet(entry) {
   const draw = () => panel.replaceChildren(nutritionPanel(per100, grams()));
   const rescale = () => {
     draw();
-    if (!edited) for (const k of Object.keys(overrides)) overrides[k].value = trim(((per100[k] || 0) * grams()) / 100, 1);
+    if (!edited) for (const k of Object.keys(overrides)) overrides[k].value = per100[k] === null ? '' : trim((per100[k] * grams()) / 100, 1);
   };
   const meal = mealTabs(entry.meal);
   const date = h('input', { type: 'date', value: entry.date, required: true, 'aria-label': 'Date' });
@@ -227,7 +228,7 @@ export function entrySheet(entry) {
 
   const s = sheet('Edit entry', h('form', { class: 'stack', onsubmit: submitForm(async () => {
     const body = { name: name.value, qty: Number(amount.qty.value), unit: amount.unit.value, meal: meal.value, date: date.value };
-    if (edited) body.totals = { ...Object.fromEntries(['fiber', 'sugar', 'sodium'].map((k) => [k, per100[k] === null ? null : (per100[k] * grams()) / 100])), ...Object.fromEntries(Object.entries(overrides).map(([k, el]) => [k, el.value])) };
+    if (edited) body.totals = { ...Object.fromEntries(['fiber', 'sodium'].map((k) => [k, per100[k] === null ? null : (per100[k] * grams()) / 100])), ...Object.fromEntries(Object.entries(overrides).map(([k, el]) => [k, el.value])) };
     await api(`/api/entries/${entry.id}`, { method: 'PATCH', body });
     s.close();
     toast('Entry updated');
@@ -237,7 +238,7 @@ export function entrySheet(entry) {
     name, panel, amount.el, meal,
     h('details', null, h('summary', null, 'Date and corrections'),
       h('div', { class: 'stack' }, field('Date', date),
-        h('div', { class: 'grid2' }, field('Calories', overrides.kcal), field('Protein (g)', overrides.protein), field('Carbs (g)', overrides.carbs), field('Fat (g)', overrides.fat)))),
+        h('div', { class: 'grid2' }, field('Calories', overrides.kcal), field('Protein (g)', overrides.protein), field('Carbs (g)', overrides.carbs), field('Fat (g)', overrides.fat), field('Sugar (g)', overrides.sugar)))),
     h('div', { class: 'grid2' },
       h('button', { type: 'button', class: 'btn', onclick: (e) => act(e.currentTarget, async () => {
         await api(`/api/entries/${entry.id}/duplicate`, { method: 'POST', body: {} });

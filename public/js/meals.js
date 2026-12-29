@@ -11,7 +11,7 @@ function logSheet(recipe) {
   const meal = mealSelect(t.meal);
   const date = h('input', { type: 'date', value: t.date });
   const info = h('p', { class: 'muted small' });
-  const draw = () => { const n = Number(portions.value) || 0; info.textContent = `${fmt(recipe.per_serving.kcal * n)} kcal · ${fmt(recipe.per_serving.protein * n)} g protein · ${fmt(recipe.per_serving.carbs * n)} g carbs · ${fmt(recipe.per_serving.fat * n)} g fat`; };
+  const draw = () => { const n = Number(portions.value) || 0; info.textContent = `${fmt(recipe.per_serving.kcal * n)} kcal · ${fmt(recipe.per_serving.protein * n)} g protein · ${fmt(recipe.per_serving.carbs * n)} g carbs · ${fmt(recipe.per_serving.fat * n)} g fat · ${fmt(recipe.per_serving.sugar * n)} g sugar`; };
   portions.addEventListener('input', draw);
   draw();
   const button = h('button', { class: 'btn primary block', onclick: () => act(button, async () => {
@@ -50,7 +50,7 @@ export async function mealEditView({ param }) {
   const existing = param === 'new' ? null : await api(`/api/recipes/${param}`);
   const items = (existing?.items || []).map((i) => ({
     food_id: i.food_id, name: i.name, grams: i.grams,
-    per100: Object.fromEntries(['kcal', 'protein', 'carbs', 'fat'].map((k) => [k, ((i[k] || 0) * 100) / i.grams])),
+    per100: Object.fromEntries(['kcal', 'protein', 'carbs', 'fat', 'sugar'].map((k) => [k, ((i[k] || 0) * 100) / i.grams])),
   }));
   let kind = existing?.kind || 'recipe';
   const name = h('input', { value: existing?.name || '', placeholder: 'e.g. Mass shake', maxlength: 120, required: true, 'aria-label': 'Name' });
@@ -63,8 +63,8 @@ export async function mealEditView({ param }) {
     totals.replaceChildren(
       h('h2', null, 'Calculated from ingredients'),
       h('div', { class: 'table-wrap' }, h('table', null,
-        h('tr', null, h('th', null, ''), h('th', null, 'kcal'), h('th', null, 'Protein'), h('th', null, 'Carbs'), h('th', null, 'Fat')),
-        [['Total', 1], ['Per serving', n]].map(([label, div]) => h('tr', null, h('td', null, label), ['kcal', 'protein', 'carbs', 'fat'].map((k) => h('td', { 'data-total': `${label}-${k}` }, fmt(sum(items, k) / div))))))));
+        h('tr', null, h('th', null, ''), h('th', null, 'kcal'), h('th', null, 'Protein'), h('th', null, 'Carbs'), h('th', null, 'Fat'), h('th', null, 'Sugar')),
+        [['Total', 1], ['Per serving', n]].map(([label, div]) => h('tr', null, h('td', null, label), ['kcal', 'protein', 'carbs', 'fat', 'sugar'].map((k) => h('td', { 'data-total': `${label}-${k}` }, fmt(sum(items, k) / div))))))));
   };
   const drawList = () => {
     list.replaceChildren(...(items.length ? items.map((item, index) => {
@@ -93,7 +93,7 @@ export async function mealEditView({ param }) {
     h('h2', null, 'Ingredients'), list,
     h('button', { class: 'btn block', onclick: () => {
       const s = sheet('Add ingredient', foodSearch({ onPick: (food) => {
-        items.push({ food_id: food.id, name: food.name, grams: food.serving_g, per100: { kcal: food.kcal, protein: food.protein, carbs: food.carbs, fat: food.fat } });
+        items.push({ food_id: food.id, name: food.name, grams: food.serving_g, per100: { kcal: food.kcal, protein: food.protein, carbs: food.carbs, fat: food.fat, sugar: food.sugar } });
         s.close();
         drawList();
         drawTotals();

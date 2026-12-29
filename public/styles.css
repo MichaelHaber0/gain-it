@@ -167,3 +167,4 @@ th{color:var(--muted);font-weight:500;border-top:0}th:first-child,td:first-child
 @media (max-width:375px){h1{font-size:30px}.ring-wrap{width:196px;height:196px}.huge{font-size:46px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .ai-row{display:flex;gap:8px}.ai-row input{flex:1}.ai-row .btn{flex:none}
+.item .sub.full{white-space:normal}.sugar-row b{font-size:19px;white-space:nowrap}

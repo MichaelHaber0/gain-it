@@ -41,7 +41,7 @@ function portion(e) {
 const entryRow = (e) => h('button', { class: 'item', 'data-entry': e.name, onclick: () => entrySheet(e) },
   h('div', { class: 'grow' },
     h('span', { class: 'name' }, e.name),
-    h('span', { class: 'sub' }, `${e.estimated ? '≈ ' : ''}${portion(e)} · P ${fmt(e.protein)} · C ${fmt(e.carbs)} · F ${fmt(e.fat)}`)),
+    h('span', { class: 'sub full' }, `${e.estimated ? '≈ ' : ''}${portion(e)} · P ${fmt(e.protein)} · C ${fmt(e.carbs)} · F ${fmt(e.fat)}${e.sugar === null ? '' : ` · Sugar ${fmt(e.sugar)}g`}`)),
   h('span', { class: 'num' }, fmt(e.kcal)));
 
 // ---------- weight progress ----------
@@ -79,6 +79,7 @@ export async function homeView() {
   const t = day.totals;
   const left = g.calories - t.kcal;
   const w = weightSummary(weights);
+  const noSugar = day.entries.filter((e) => e.sugar === null).length;
 
   const calories = h('section', { class: 'card stack' },
     ring(t.kcal, g.calories,
@@ -88,7 +89,10 @@ export async function homeView() {
     h('div', { class: 'grid3' }, [['Protein', 'protein'], ['Carbs', 'carbs'], ['Fat', 'fat']].map(([label, k]) => h('div', { class: 'macro' },
       h('span', null, label),
       h('b', { 'data-macro': k }, fmt(t[k]), h('small', null, ` / ${fmt(g[k])}g`)),
-      bar(t[k], g[k])))));
+      bar(t[k], g[k])))),
+    h('div', { class: 'row between sugar-row' },
+      h('span', { class: 'muted small' }, noSugar ? `Sugar (${noSugar} ${noSugar === 1 ? 'food has' : 'foods have'} no sugar info)` : 'Sugar'),
+      h('b', { 'data-macro': 'sugar' }, `${fmt(t.sugar)} g`)));
 
   const meals = h('div', { class: 'list' }, MEALS.map((meal) => {
     const list = day.entries.filter((e) => e.meal === meal);
