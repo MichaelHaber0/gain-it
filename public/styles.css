@@ -245,3 +245,10 @@ a.list.item{display:flex;background:var(--card)}
 }
 .grid2>*{min-width:0}.invite{overflow-wrap:anywhere}
 #view p{overflow-wrap:anywhere}
+/* simple food tracking and training days */
+.way{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:68px;border:0;border-radius:16px;background:var(--card);font-size:13px;font-weight:600;cursor:pointer}
+.way svg{width:26px;height:26px;color:var(--accent)}
+.grid7{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.day-btn{min-height:44px;padding:0;border:0;border-radius:12px;background:var(--fill);font-weight:700;cursor:pointer}
+.day-btn.on{background:var(--accent);color:var(--on-accent)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

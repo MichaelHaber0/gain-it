@@ -424,7 +424,7 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     league.lockWeek(user.id);
     mergeStats(p, body);
     checkSafety(p);
-    if (body.workout_days !== undefined) p.workout_days = Math.round(num(body.workout_days, 'Training days a week', 3, 5));
+    if (body.workout_days !== undefined) p.workout_days = Math.round(num(body.workout_days, 'Training days a week', 1, 7));
     if (body.units) {
       p.units = {
         weight: oneOf(body.units.weight ?? p.units.weight, 'Weight unit', ['kg', 'lb']),

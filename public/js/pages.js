@@ -1,6 +1,6 @@
 // Today, Diary and the three Progress screens (nutrition, weight, water).
 import { h, api, state, sheet, toast, act, submitForm, field, numberInput, select, segmented, icon, empty, header, bar, ring, barChart, lineChart, fmt, trim, today, addDays, niceDate, shortDate, parseDay, iso, units, toDisplayWeight, toKg, fmtWeight, waterValue, waterInput, toMl, fmtWater, UNIT_LABEL, MEALS, MEAL_NAMES } from './core.js';
-import { entrySheet, aiAddBar } from './food.js';
+import { entrySheet, aiAddBar, target } from './food.js';
 import { refresh, addMenu } from './app.js';
 import { scoreboard, feedList } from './league.js';
 
@@ -155,42 +155,49 @@ function saveMealSheet(meal, date) {
   }) }, field('Name', name), h('button', { class: 'btn primary block', type: 'submit' }, 'Save meal')));
 }
 
-function mealMenu(meal, date, hasEntries) {
+function mealMenu(meal, date) {
   const row = (label, fn) => h('button', { class: 'item', onclick: () => { s.close(); act(null, fn); } }, h('span', { class: 'grow name' }, label), icon('right'));
   const s = sheet(MEAL_NAMES[meal], h('div', { class: 'list' },
+    row('Add food', async () => { location.hash = `#/add?meal=${meal}&date=${date}`; }),
     row('Add saved meal', () => savedMealPicker(meal, date)),
-    hasEntries ? row('Save as meal', async () => saveMealSheet(meal, date)) : ''));
+    row('Save as meal', async () => saveMealSheet(meal, date))));
 }
 
 export async function diaryView({ query }) {
   const date = query.get('date') || state.date || today();
   state.date = date;
+  state.meal = null;
   const day = await api(`/api/day?date=${date}`);
   const g = goals();
   const t = day.totals;
   const go = (d) => { location.hash = `#/diary?date=${d}`; };
   const picker = h('input', { type: 'date', value: date, 'aria-label': 'Choose date', onchange: () => picker.value && go(picker.value) });
+  const way = (ic, label, href) => h('a', { class: 'way', href: `${href}?date=${date}` }, icon(ic), label);
+  const meals = MEALS.map((meal) => [meal, day.entries.filter((e) => e.meal === meal)]).filter(([, list]) => list.length);
 
   return h('div', { class: 'stack' },
-    header('Diary', date !== today() && h('button', { class: 'btn sm', onclick: () => go(today()) }, 'Today')),
+    h('h1', { class: 'sr-only' }, 'Food'),
     h('div', { class: 'datebar' },
       h('button', { class: 'icon-btn', 'aria-label': 'Previous day', onclick: () => go(addDays(date, -1)) }, icon('left')),
       h('div', { class: 'datepill' }, h('span', { 'data-day': date }, niceDate(date)), picker),
       h('button', { class: 'icon-btn', 'aria-label': 'Next day', onclick: () => go(addDays(date, 1)) }, icon('right'))),
-    h('section', { class: 'card stack' },
-      h('div', { class: 'grid4 center' }, [['kcal', 'Calories', ''], ['protein', 'Protein', 'g'], ['carbs', 'Carbs', 'g'], ['fat', 'Fat', 'g']].map(([k, label, u]) => h('div', { class: 'stat' }, h('b', { 'data-total': k }, fmt(t[k]) + u), h('span', null, label)))),
+    date !== today() && h('button', { class: 'btn sm', onclick: () => go(today()) }, 'Back to today'),
+    h('section', { class: 'card stack tight' },
+      h('p', null, h('b', { class: 'huge', 'data-total': 'kcal' }, fmt(t.kcal)), h('span', { class: 'muted' }, ` of ${fmt(g.calories)} calories`)),
       bar(t.kcal, g.calories),
-      h('p', { class: 'small muted center' }, `Fiber ${fmt(t.fiber)} g · Sugar ${fmt(t.sugar)} g · Sodium ${fmt(t.sodium)} mg · Water ${fmtWater(day.water_ml)}`)),
-    MEALS.map((meal) => {
-      const list = day.entries.filter((e) => e.meal === meal);
-      return h('section', { class: 'stack', 'data-meal': meal },
-        h('div', { class: 'row between' },
-          h('h2', null, MEAL_NAMES[meal]),
-          h('div', { class: 'row' }, h('span', { class: 'muted' }, `${fmt(sum(list, 'kcal'))} kcal`),
-            h('button', { class: 'icon-btn sm', 'aria-label': `${MEAL_NAMES[meal]} options`, onclick: () => mealMenu(meal, date, list.length > 0) }, icon('more')))),
-        h('div', { class: 'list' }, list.map(entryRow),
-          h('a', { class: 'item add', href: `#/add?meal=${meal}&date=${date}`, 'aria-label': `Add to ${MEAL_NAMES[meal]}` }, icon('plus'), 'Add food')));
-    }));
+      h('div', { class: 'grid3 center' }, [['protein', 'Protein'], ['carbs', 'Carbs'], ['fat', 'Fat']].map(([k, label]) => h('div', { class: 'stat' }, h('b', { 'data-total': k }, `${fmt(t[k])}g`), h('span', null, label))))),
+    aiAddBar(),
+    h('div', { class: 'grid4' }, way('search', 'Search', '#/add'), way('scan', 'Scan', '#/scan'), way('camera', 'Photo', '#/photo'),
+      h('button', { class: 'way', type: 'button', onclick: (e) => act(e.currentTarget, () => savedMealPicker(target().meal, date)) }, icon('meals'), 'Saved')),
+    meals.length === 0 && empty('Nothing logged yet. Type what you ate, or pick a button above.'),
+    meals.map(([meal, list]) => h('section', { class: 'stack tight', 'data-meal': meal },
+      h('div', { class: 'row between' },
+        h('h3', null, MEAL_NAMES[meal]),
+        h('div', { class: 'row' }, h('span', { class: 'muted' }, `${fmt(sum(list, 'kcal'))} cal`),
+          h('button', { class: 'icon-btn sm', 'aria-label': `${MEAL_NAMES[meal]} options`, onclick: () => mealMenu(meal, date) }, icon('more')))),
+      h('div', { class: 'list' }, list.map(entryRow)))),
+    day.entries.length > 0 && h('details', null, h('summary', null, 'More nutrition'),
+      h('p', { class: 'small muted center' }, `Fiber ${fmt(t.fiber)} g, sugar ${fmt(t.sugar)} g, sodium ${fmt(t.sodium)} mg, water ${fmtWater(day.water_ml)}`)));
 }
 
 // ---------- progress ----------

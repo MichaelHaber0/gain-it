@@ -212,7 +212,7 @@ def run(page):
     btn(page, 'Lunch options').click(); sheet().locator('.item', has_text='Save as meal').click()
     sheet().get_by_label('Meal name').fill('Chicken lunch'); btn(sheet(), 'Save meal').click(); closed(page)
     btn(page, 'Previous day').click(); expect(kcal).to_have_text('0')
-    btn(page, 'Lunch options').click(); sheet().locator('.item', has_text='Add saved meal').click(); sheet().locator('.item', has_text='Chicken lunch').click(); closed(page)
+    btn(page, 'Saved').click(); sheet().locator('.item', has_text='Chicken lunch').click(); closed(page)
     expect(kcal).to_have_text('374')
     btn(page, 'Next day').click(); expect(page.locator('[data-day]')).to_have_text('Today')
     step('diary edit, duplicate, move, delete + undo, correction, save meal, previous day')
@@ -324,7 +324,7 @@ def layouts(page):
         page.set_viewport_size({'width': w, 'height': hgt})
         for path in ['home', 'diary', 'add', 'scan', 'photo', 'meals', 'meal/new', 'water', 'weight', 'stats', 'settings']:
             go(page, f'#/{path}'); page.wait_for_timeout(350); fits(page, f'{path} at {w}px')
-            if path == 'home':
+            if path in ('home', 'diary'):
                 shot(page, f'size-{tag}-{path}')
         go(page, '#/add'); page.locator('[data-food="Banana"]').first.click()
         expect(btn(page.locator('.sheet'), re.compile('^Add to '))).to_be_in_viewport(); fits(page, f'food sheet at {w}px')
@@ -350,6 +350,9 @@ def log_workout(page):
     page.get_by_label('Minutes').fill('45'); shot(page, '20-workout-editor'); fits(page, 'workout editor')
     btn(page, 'Save workout').click(); page.wait_for_url('**/#/workouts')
     expect(page.locator('#view')).to_contain_text('Last 7 days')
+    for n in ('7 days', '1 day'):
+        btn(page, n).click(); expect(btn(page, n)).to_have_attribute('aria-pressed', 'true')
+    shot(page, '32-days'); fits(page, 'training days')
 
 def league(browser, p, page):
     invite = page.evaluate("fetch('/api/admin').then(r => r.json()).then(d => d.invite)")

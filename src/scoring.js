@@ -14,7 +14,7 @@ export const RULES = {
     ['Volume', '1 per set (or per 3 minutes), up to 20 a day.'],
     ['Records', '5 per personal record, up to 10 a week.'],
     ['Progress', '15 for lifting more volume than your own 4-week average.'],
-    ['Your training goal', '15 for reaching your own weekly training days (3 to 5).'],
+    ['Your training goal', '15 for reaching your own weekly training days. The bonus always needs at least 3 days and never more than 5.'],
     ['Fair play', 'Log each day by the end of the next one or it does not score, and editing older food stops it scoring. Goal changes start the following week.'],
     ['Rest', 'One food day and two training days never count against you, so Shabbat costs nothing.'],
   ],
