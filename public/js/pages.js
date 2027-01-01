@@ -74,7 +74,7 @@ export async function homeView() {
   const w = weightSummary(weights);
   const noSugar = day.entries.filter((e) => e.sugar === null).length;
 
-  const calories = h('section', { class: 'card stack' },
+  const calories = h('section', { class: 'card stack cal' },
     ring(t.kcal, g.calories,
       h('span', { class: 'huge', 'data-remaining': true }, fmt(Math.abs(left))),
       h('span', { class: 'muted' }, left >= 0 ? 'calories left' : 'calories over')),

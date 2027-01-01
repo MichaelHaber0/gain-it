@@ -261,3 +261,4 @@ a.list.item{display:flex;background:var(--card)}
 .steps b{font-size:18px}
 .more>summary{min-height:44px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-weight:600;cursor:pointer}
 .more>.stack{padding-top:8px}
+.cal{gap:8px}.cal .ring-wrap{width:160px;height:160px}.cal .huge{font-size:40px}
