@@ -1,6 +1,7 @@
 // Today, Diary and the three Progress screens (nutrition, weight, water).
 import { h, api, state, sheet, toast, act, submitForm, field, numberInput, select, segmented, icon, empty, header, bar, ring, barChart, lineChart, fmt, trim, today, addDays, niceDate, shortDate, parseDay, iso, units, toDisplayWeight, toKg, fmtWeight, waterValue, waterInput, toMl, fmtWater, UNIT_LABEL, MEALS, MEAL_NAMES } from './core.js';
-import { entrySheet, aiAddBar, target } from './food.js';
+import { entrySheet, aiAddBar, target, totalSheet } from './food.js';
+import { liftedSheet } from './train.js';
 import { refresh } from './app.js';
 import { scoreboard } from './league.js';
 
@@ -105,9 +106,10 @@ export async function homeView() {
       h('a', { class: 'icon-btn', 'aria-label': 'Profile and settings', href: '#/profile' }, icon('user'))),
     calories,
     aiAddBar(),
-    h('div', { class: 'grid2' },
-      h('a', { class: 'btn', href: '#/photo' }, icon('camera'), 'Photo'),
-      h('a', { class: 'btn', href: '#/workouts' }, icon('dumbbell'), 'Workout')),
+    h('div', { class: 'grid3' },
+      h('a', { class: 'way', href: '#/photo' }, icon('camera'), 'Photo'),
+      h('button', { class: 'way', type: 'button', onclick: (e) => act(e.currentTarget, totalSheet) }, icon('bolt'), 'Total eaten'),
+      h('button', { class: 'way', type: 'button', onclick: (e) => act(e.currentTarget, liftedSheet) }, icon('dumbbell'), 'Total lifted')),
     lg.matchup ? scoreboard(lg.matchup) : h('a', { class: 'board', href: '#/league', 'data-board': true }, h('p', { class: 'board-status' }, 'Your first matchup starts with the next week.')),
     more);
 }

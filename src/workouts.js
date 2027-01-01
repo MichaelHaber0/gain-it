@@ -46,9 +46,11 @@ export function workoutRoutes(route, db, today) {
   const read = (body) => {
     const exercises = parseExercises(body.exercises || []);
     const minutes = num(body.minutes || 0, 'Duration (minutes)', 0, 360);
-    if (!exercises.length && minutes < 1) throw new HttpError(400, 'Add an exercise or a duration.');
+    // One number for the whole day instead of set by set.
+    const lifted = !exercises.length && body.lifted_kg ? num(body.lifted_kg, 'Total lifted', 1, 200000) : 0;
+    if (!exercises.length && minutes < 1 && !lifted) throw new HttpError(400, 'Add an exercise or a duration.');
     const all = exercises.flatMap((e) => e.sets);
-    return { date: isoDate(body.date), name: str(body.name, 'Workout name', 80), minutes, exercises, sets: all.length, volume: Math.round(all.reduce((s, x) => s + x.reps * x.kg, 0)) };
+    return { date: isoDate(body.date), name: str(body.name, 'Workout name', 80), minutes, exercises, sets: all.length, volume: Math.round(lifted || all.reduce((s, x) => s + x.reps * x.kg, 0)) };
   };
   // A record only counts when it beats something logged earlier.
   const findRecords = (userId, workoutId, w) => {
@@ -78,7 +80,7 @@ export function workoutRoutes(route, db, today) {
     if (seen) return { ...out(seen), records: [] };
     if (w.date > today()) throw new HttpError(400, "Workouts can't be logged for a future day.");
     const json = JSON.stringify(w.exercises);
-    if (db.prepare('SELECT 1 FROM workouts WHERE user_id=? AND date=? AND exercises=? AND minutes=?').get(user.id, w.date, json, w.minutes)) throw new HttpError(409, 'That exact workout is already logged for this day.');
+    if (db.prepare('SELECT 1 FROM workouts WHERE user_id=? AND date=? AND exercises=? AND minutes=? AND volume=?').get(user.id, w.date, json, w.minutes, w.volume)) throw new HttpError(409, 'That exact workout is already logged for this day.');
     if (db.prepare('SELECT COUNT(*) n FROM workouts WHERE user_id=? AND date=?').get(user.id, w.date).n >= 4) throw new HttpError(429, 'Four workouts a day is the limit.');
     return tx(db, () => {
       const id = Number(db.prepare('INSERT INTO workouts(user_id,date,name,minutes,exercises,sets,volume,client_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(user.id, w.date, w.name, w.minutes, json, w.sets, w.volume, clientId, Date.now()).lastInsertRowid);

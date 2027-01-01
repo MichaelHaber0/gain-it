@@ -173,6 +173,10 @@ test('full API journey, persistence and isolation', async (t) => {
     const saved = await api('/api/entries', { method: 'POST', body: { quick: { ...a.items[0], source: 'ai' }, meal: 'dinner', date: DATE } });
     assert.equal(saved.estimated, true);
     assert.equal(saved.kcal, 248);
+    const lift = await api('/api/workouts', { method: 'POST', body: { client_id: 'total-1', date: DATE, name: 'Total lifted', lifted_kg: 4000, exercises: [] } });
+    assert.equal(lift.volume, 4000);
+    assert.equal(lift.sets, 0);
+    await api(`/api/workouts/${lift.id}`, { method: 'DELETE' });
   });
 
   await t.test('AI key saved in the app: checked, used, never sent back', async () => {

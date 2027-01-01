@@ -189,6 +189,31 @@ export function aiAddSheet(opts = {}) {
   return s;
 }
 
+// Type the whole day's calories once. It replaces any total typed earlier today.
+const TOTAL = 'Daily total';
+export async function totalSheet() {
+  const date = today();
+  const day = await api(`/api/day?date=${date}`);
+  const old = day.entries.filter((e) => e.name === TOTAL);
+  const add = (list, k) => list.reduce((s, e) => s + (e[k] || 0), 0);
+  const others = day.entries.filter((e) => e.name !== TOTAL);
+  const kcal = numberInput({ required: true, value: old.length ? trim(day.totals.kcal) : '', 'aria-label': 'Total calories today' });
+  const protein = numberInput({ value: old.length ? trim(day.totals.protein) : '', 'aria-label': 'Total protein today' });
+  const s = sheet('What you ate today', h('form', { class: 'stack', onsubmit: submitForm(async () => {
+    const rest = Math.round(Number(kcal.value) - add(others, 'kcal'));
+    if (rest < 0) throw new Error(`You already logged ${fmt(add(others, 'kcal'))} calories today. Type that or more.`);
+    const grams = protein.value === '' ? add(old, 'protein') : Math.max(0, Number(protein.value) - add(others, 'protein'));
+    if (rest || grams) await api('/api/entries', { method: 'POST', body: { quick: { name: TOTAL, kcal: rest, protein: grams }, meal: 'snack', date } });
+    for (const e of old) await api(`/api/entries/${e.id}`, { method: 'DELETE' });
+    s.close();
+    toast('Total saved');
+    refresh();
+  }) },
+    h('p', { class: 'muted' }, 'Type the total for the whole day, not one food.'),
+    field('Calories', kcal), field('Protein in grams (optional)', protein),
+    h('button', { class: 'btn primary block', type: 'submit' }, 'Save total')));
+}
+
 export function quickAddSheet(opts = {}) {
   const t = { ...target(), ...opts };
   const name = h('input', { required: true, maxlength: 150, placeholder: 'e.g. Restaurant burger' });

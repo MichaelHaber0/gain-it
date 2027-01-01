@@ -270,7 +270,7 @@ export function createLeague(db, { readProfile }) {
       setXp(userId, `w:${day.date}`, day.workout);
       setXp(userId, `t:${day.date}`, day.onTarget ? 5 : 0);
       setXp(userId, `p:${day.date}`, day.proteinHit ? 5 : 0);
-      if (day.date === now && day.workout) post(userId, 'workout', `completed a workout: ${day.sets} sets${day.minutes ? `, ${Math.round(day.minutes)} min` : ''}`, `workout:${userId}:${now}`);
+      if (day.date === now && day.workout) post(userId, 'workout', `completed a workout${day.sets ? `: ${day.sets} sets` : ''}${day.minutes ? `, ${Math.round(day.minutes)} min` : ''}`, `workout:${userId}:${now}`);
     }
     for (const r of db.prepare('SELECT exercise, workout_id FROM prs WHERE user_id=? AND date>=?').all(userId, start)) {
       setXp(userId, `pr:${r.workout_id}:${r.exercise}`, 20);

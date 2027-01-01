@@ -10,7 +10,7 @@ export const RULES = {
     ['Protein', 'Up to 14, in proportion to your protein goal.'],
     ['Carbs and fat', '3 each within 25% of your goals.'],
     ['Workouts', 'Up to 300 a week. Your best 5 training days count.'],
-    ['Training day', '35 for a workout of 3+ sets or 15+ minutes.'],
+    ['Training day', '35 for a workout of 3+ sets, 15+ minutes, or a total lifted.'],
     ['Volume', '1 per set (or per 3 minutes), up to 20 a day.'],
     ['Records', '5 per personal record, up to 10 a week.'],
     ['Progress', '15 for lifting more volume than your own 4-week average.'],
@@ -35,7 +35,8 @@ export function nutritionDay(totals, foods, goals) {
 
 // day: { sets, minutes, volume }
 export function workoutDay(day) {
-  if (!day || (day.sets < 3 && day.minutes < 15)) return 0;
+  const totalOnly = day && !day.sets && day.volume > 0;
+  if (!day || (day.sets < 3 && day.minutes < 15 && !totalOnly)) return 0;
   return 35 + Math.min(20, Math.max(day.sets, Math.floor(day.minutes / 3)));
 }
 

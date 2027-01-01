@@ -38,6 +38,27 @@ async function progressSheet(name) {
     h('div', { class: 'list' }, [...points].reverse().slice(0, 12).map((p) => h('div', { class: 'item' }, h('span', { class: 'grow name' }, niceDate(p.date)), h('span', { class: 'value' }, `${p.sets} sets, ${p.reps} reps${p.top ? `, top ${weightIn(p.top)} ${u}` : ''}`))))));
 }
 
+// One number for everything lifted today. It replaces any total typed earlier today.
+export async function liftedSheet() {
+  const u = units().weight;
+  const { workouts } = await api('/api/workouts');
+  const old = workouts.filter((w) => w.date === today() && !w.sets && w.volume > 0);
+  const total = numberInput({ required: true, value: old[0] ? trim(toDisplayWeight(old[0].volume), 0) : '', 'aria-label': 'Total lifted today' });
+  const s = sheet('What you lifted today', h('form', { class: 'stack', onsubmit: submitForm(async () => {
+    const kg = toKg(total.value);
+    if (!old.some((w) => w.volume === Math.round(kg))) {
+      await api('/api/workouts', { method: 'POST', body: { client_id: `total-${Date.now()}`, date: today(), name: 'Total lifted', lifted_kg: kg, exercises: [] } });
+      for (const w of old) await api(`/api/workouts/${w.id}`, { method: 'DELETE' });
+    }
+    s.close();
+    toast('Total saved');
+    refresh();
+  }) },
+    field(`Total weight (${u})`, total),
+    h('button', { class: 'btn primary block', type: 'submit' }, 'Save total'),
+    h('button', { class: 'btn plain', type: 'button', onclick: () => { s.close(); location.hash = '#/workouts'; } }, 'Log set by set instead')));
+}
+
 export async function workoutsView() {
   const data = await api('/api/workouts');
   const u = units().weight;
@@ -48,19 +69,20 @@ export async function workoutsView() {
   const row = (w) => h('button', { class: 'item', onclick: () => {
     sheet(w.name, h('div', { class: 'stack' },
       h('div', { class: 'list' }, w.exercises.map((e) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('span', { class: 'name' }, e.name), h('span', { class: 'sub full' }, e.sets.map((s) => `${s.reps}${s.kg ? ` × ${weightIn(s.kg)}` : ''}`).join(', ')))))),
-      h('div', { class: 'grid2' },
+      w.exercises.length > 0 && h('div', { class: 'grid2' },
         h('button', { class: 'btn primary', onclick: () => { closeSheets(); start(w); } }, 'Do again'),
         h('button', { class: 'btn', onclick: () => { closeSheets(); edit(w); } }, 'Edit')),
       h('button', { class: 'btn plain del', onclick: async () => {
         closeSheets();
         if (await confirmSheet('Delete workout?', 'Its points are removed too.')) await act(null, async () => { await api(`/api/workouts/${w.id}`, { method: 'DELETE' }); refresh(); });
       } }, 'Delete')));
-  } }, h('div', { class: 'grow' }, h('span', { class: 'name' }, w.name), h('span', { class: 'sub' }, `${niceDate(w.date)}, ${w.sets} sets${w.minutes ? `, ${fmt(w.minutes)} min` : ''}`)), icon('right'));
+  } }, h('div', { class: 'grow' }, h('span', { class: 'name' }, w.name), h('span', { class: 'sub' }, `${niceDate(w.date)}, ${w.sets || !w.volume ? `${w.sets} sets` : `${fmt(toDisplayWeight(w.volume))} ${u} total`}${w.minutes ? `, ${fmt(w.minutes)} min` : ''}`)), icon('right'));
   const days = state.me.profile.workout_days || 4;
 
   return h('div', { class: 'stack' },
     switcher('work'), header('Workouts'),
-    h('button', { class: 'btn primary block', onclick: () => start() }, icon('plus'), 'Start workout'),
+    h('button', { class: 'btn primary block', onclick: (e) => act(e.currentTarget, liftedSheet) }, icon('dumbbell'), 'Enter total lifted'),
+    h('button', { class: 'btn block', onclick: () => start() }, icon('plus'), 'Start workout'),
     h('section', { class: 'card grid4 center' }, stat('Last 7 days', String(week.length)), stat('Sets', fmt(week.reduce((s, w) => s + w.sets, 0))), stat(`Volume ${u}`, fmt(toDisplayWeight(week.reduce((s, w) => s + w.volume, 0)))), stat('Records', String(data.records.reduce((s, r) => s + r.times, 0)))),
     h('div', { class: 'card stack' }, h('h3', null, 'Training days a week'),
       h('div', { class: 'grid7' }, [1, 2, 3, 4, 5, 6, 7].map((n) => h('button', { class: `day-btn${n === days ? ' on' : ''}`, 'aria-label': `${n} day${n === 1 ? '' : 's'}`, 'aria-pressed': String(n === days), onclick: (e) => act(e.currentTarget, async () => { state.me = await api('/api/profile', { method: 'PUT', body: { workout_days: n } }); toast('Applies from next week'); refresh(); }) }, String(n)))),

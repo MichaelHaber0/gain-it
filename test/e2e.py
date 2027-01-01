@@ -275,6 +275,17 @@ def run(page):
     fits(page, 'stats detail')
     step('statistics ranges, charts, weekly and monthly, history')
 
+    # ---- day totals typed in one go
+    go(page, '#/home')
+    eaten = lambda: int(page.locator('[data-eaten]').inner_text().replace(',', ''))
+    want = eaten() + 500
+    btn(page, 'Total eaten').click(); sheet().get_by_label('Total calories today').fill(str(want)); btn(sheet(), 'Save total').click(); closed(page)
+    expect(page.locator('[data-eaten]')).to_have_text(f'{want:,}')
+    btn(page, 'Total eaten').click(); sheet().get_by_label('Total calories today').fill(str(want + 100)); btn(sheet(), 'Save total').click(); closed(page)
+    expect(page.locator('[data-eaten]')).to_have_text(f'{want + 100:,}')
+    btn(page, 'Total lifted').click(); sheet().get_by_label('Total lifted today').fill('12000'); btn(sheet(), 'Save total').click(); closed(page)
+    btn(page, 'Total lifted').click(); expect(sheet().get_by_label('Total lifted today')).to_have_value('12000'); shot(page, '11-total-lifted'); btn(sheet(), 'Close').click(); closed(page)
+    step('type the day total eaten and lifted; typing again replaces it')
     # ---- navigation
     go(page, '#/home'); shot(page, '12-today'); fits(page, 'home')
     for label, url in [('Food', 'diary'), ('League', 'league'), ('Today', 'home')]:
