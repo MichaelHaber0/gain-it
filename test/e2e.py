@@ -74,7 +74,9 @@ def run(page):
     add_to = re.compile('^Add to ')
 
     # ---- account and onboarding
-    page.goto(BASE); page.wait_for_selector('form.auth'); shot(page, '00-sign-in')
+    page.goto(BASE); expect(page.locator('[data-install]')).to_contain_text('Add to Home Screen'); shot(page, '00-home-screen'); fits(page, 'home screen steps')
+    btn(page, 'Continue in the browser').click()
+    page.wait_for_selector('form.auth'); shot(page, '00-sign-in')
     page.fill('[name=email]', 'me@example.test'); page.fill('[name=password]', 'testpass-123'); page.fill('[name=username]', 'Tester')
     page.locator('button[type=submit]').click()
     page.wait_for_url('**/#/onboarding')
@@ -95,18 +97,18 @@ def run(page):
     btn(page, 'Start tracking').click()
     page.wait_for_url('**/#/home')
     expect(page.locator('[data-remaining]')).to_have_text(f'{calories:,}')
-    expect(page.locator('[data-tip]')).to_be_visible(); btn(page, 'Dismiss tip').click(); expect(page.locator('[data-tip]')).to_have_count(0)
-    step('register, onboarding, Back keeps values, Today shows the calculated goal, Home Screen tip')
+    step('register, onboarding, Back keeps values, Home Screen steps come first, Today shows the calculated goal')
 
     # ---- water and weight
     water = page.locator('[data-water-total]')
+    page.locator('.more > summary').click()
     page.click('[data-water="16"]'); expect(water).to_contain_text('16 fl oz of')
     page.click('#toasts button'); expect(water).to_have_text(re.compile(r'^0 fl oz of'))
     page.click('[data-water="24"]'); expect(water).to_have_text(re.compile(r'^24 fl oz of'))
-    btn(page, 'Add').click(); shot(page, '02-add-menu'); btn(sheet(), 'Log weight').click()
+    page.locator('[data-weight-card]').click(); page.wait_for_url('**/#/weight'); btn(page, 'Log weight').click()
     sheet().get_by_label('Weight', exact=True).fill('151'); btn(sheet(), 'Save weight').click(); closed(page)
-    expect(page.locator('[data-weight-card]')).to_contain_text('151 lb')
-    step('water quick add and undo, weigh-in from the + menu')
+    closed(page); go(page, '#/home'); expect(page.locator('[data-weight-card]')).to_contain_text('151 lb')
+    step('water quick add and undo, weigh-in')
 
     # ---- search, quick plus, detail sheet, units, favorite
     go(page, '#/add?meal=breakfast')
@@ -126,7 +128,7 @@ def run(page):
     expect(btn(sheet(), 'Add to Lunch')).to_be_in_viewport()
     btn(sheet(), 'Add to Lunch').click(); closed(page)
     page.get_by_label('Search foods').fill('')
-    btn(page, 'Favorites').click(); expect(page.locator('[data-food="Chicken breast, cooked"]')).to_be_visible()
+    btn(page, 'Favorites').click(); expect(page.get_by_text('Bulking staples')).to_have_count(0); expect(page.locator('[data-food="Chicken breast, cooked"]')).to_be_visible()
     btn(page, 'Suggested').click(); expect(page.locator('#view h2', has_text='Recent')).to_be_visible()
     step('search, one-tap add, amount stepper, units, favorite, recent')
 
@@ -273,19 +275,16 @@ def run(page):
     fits(page, 'stats detail')
     step('statistics ranges, charts, weekly and monthly, history')
 
-    # ---- add menu, navigation, swipe to close
+    # ---- navigation
     go(page, '#/home'); shot(page, '12-today'); fits(page, 'home')
-    btn(page, 'Add').click()
-    page.wait_for_timeout(500)  # let the sheet finish sliding up
-    box = page.locator('.grab').bounding_box()
-    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + 8); page.mouse.down(); page.mouse.move(box['x'] + box['width'] / 2, box['y'] + 220, steps=8); page.mouse.up()
-    closed(page)
-    btn(page, 'Add').click(); btn(sheet(), 'Scan barcode').click(); page.wait_for_url('**/#/scan'); closed(page)
-    for label, url in [('Home', 'home'), ('League', 'league'), ('Track', 'diary'), ('Rewards', 'rewards'), ('Profile', 'profile')]:
+    for label, url in [('Food', 'diary'), ('League', 'league'), ('Today', 'home')]:
         page.locator('#nav a', has_text=label).click(); page.wait_for_url(f'**/#/{url}**'); expect(page.locator('#view h1')).to_be_visible(); fits(page, url)
+    expect(page.locator('#nav a')).to_have_count(3)
+    page.get_by_role('link', name='Profile and settings').click(); page.wait_for_url('**/#/profile'); expect(page.locator('#view h1')).to_be_visible()
+    page.get_by_role('link', name='Trophies and badges').click(); page.wait_for_url('**/#/rewards'); expect(page.locator('#view h1')).to_be_visible()
     go(page, '#/settings'); row('Meals & recipes').click(); page.wait_for_url('**/#/meals'); page.locator('a.back').click(); page.wait_for_url('**/#/settings')
     go(page, '#/stats'); btn(page, 'Water').click(); page.wait_for_url('**/#/water'); btn(page, 'Weight').click(); page.wait_for_url('**/#/weight')
-    step('+ menu, swipe down to close, tab bar, back links')
+    step('three tabs, profile and rewards, back links')
 
     # ---- settings
     go(page, '#/settings'); shot(page, '13-settings'); fits(page, 'settings')
@@ -359,6 +358,7 @@ def league(browser, p, page):
     assert invite, 'no invite code'
     context = browser.new_context(**{**p.devices['iPhone 15'], 'timezone_id': 'America/New_York'})
     other = context.new_page(); watch(other)
+    other.add_init_script("sessionStorage.setItem('gi-skip-install', '1')")
     other.goto(BASE); other.wait_for_selector('form.auth'); btn(other, 'New account').click()
     other.fill('[name=email]', 'rival@example.test'); other.fill('[name=password]', 'testpass-789'); other.fill('[name=username]', 'Rival'); other.fill('[name=invite]', invite)
     shot(other, '21-join'); fits(other, 'register'); other.locator('button[type=submit]').click(); onboard(other)

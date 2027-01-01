@@ -112,7 +112,7 @@ th,td{padding:8px 5px;text-align:right;white-space:nowrap;border-top:.5px solid 
 th{color:var(--muted);font-weight:500;border-top:0}th:first-child,td:first-child{text-align:left}
 
 /* tab bar */
-#nav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:rgba(10,14,23,.94);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--line);padding:6px max(4px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left))}
+#nav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:rgba(10,14,23,.94);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--line);padding:6px max(4px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left))}
 #nav a,#nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:48px;font-size:10px;font-weight:600;color:var(--muted);background:none;border:0;cursor:pointer}
 #nav svg{width:25px;height:25px}
 #nav a[aria-current=page]{color:var(--accent)}
@@ -252,3 +252,12 @@ a.list.item{display:flex;background:var(--card)}
 .day-btn{min-height:44px;padding:0;border:0;border-radius:12px;background:var(--fill);font-weight:700;cursor:pointer}
 .day-btn.on{background:var(--accent);color:var(--on-accent)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* Add to Home Screen, shown first */
+.install h1{font-size:28px;line-height:1.15}
+.steps{list-style:none;counter-reset:step;margin:0;padding:0;display:flex;flex-direction:column;gap:18px}
+.steps li{counter-increment:step;display:grid;grid-template-columns:40px 1fr;column-gap:12px;align-items:center}
+.steps li::before{content:counter(step);grid-row:span 2;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);font-weight:800}
+.steps b{font-size:18px}
+.more>summary{min-height:44px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-weight:600;cursor:pointer}
+.more>.stack{padding-top:8px}

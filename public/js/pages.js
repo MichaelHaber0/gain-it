@@ -1,8 +1,8 @@
 // Today, Diary and the three Progress screens (nutrition, weight, water).
 import { h, api, state, sheet, toast, act, submitForm, field, numberInput, select, segmented, icon, empty, header, bar, ring, barChart, lineChart, fmt, trim, today, addDays, niceDate, shortDate, parseDay, iso, units, toDisplayWeight, toKg, fmtWeight, waterValue, waterInput, toMl, fmtWater, UNIT_LABEL, MEALS, MEAL_NAMES } from './core.js';
 import { entrySheet, aiAddBar, target } from './food.js';
-import { refresh, addMenu } from './app.js';
-import { scoreboard, feedList } from './league.js';
+import { refresh } from './app.js';
+import { scoreboard } from './league.js';
 
 const goals = () => state.me.profile.goals;
 const sum = (list, k) => list.reduce((s, x) => s + (x[k] || 0), 0);
@@ -58,24 +58,14 @@ function weightSummary(weights) {
 }
 const signed = (kg) => `${kg > 0.0001 ? '+' : ''}${fmt(toDisplayWeight(kg), 1)} ${units().weight}`;
 
-// On iPhone, the app is meant to live on the Home Screen.
-function installTip() {
-  const iphone = /iPhone|iPod/.test(navigator.userAgent);
-  const installed = navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
-  let dismissed = false;
-  try { dismissed = localStorage.getItem('gi-tip') === '1'; } catch { /* private mode */ }
-  if (!iphone || installed || dismissed) return '';
-  const el = h('div', { class: 'card row', 'data-tip': true },
-    h('div', { class: 'grow' }, h('h3', null, 'Add to your Home Screen'), h('p', { class: 'small muted' }, 'In Safari, tap the Share button, then “Add to Home Screen”.')),
-    h('button', { class: 'icon-btn sm', 'aria-label': 'Dismiss tip', onclick: () => { try { localStorage.setItem('gi-tip', '1'); } catch { /* private mode */ } el.remove(); } }, icon('x')));
-  return el;
-}
-
 // ---------- today ----------
+// Water, weight and training stay folded away until asked for.
+let moreOpen = false;
+
 export async function homeView() {
   state.date = today();
   state.meal = null;
-  const [day, { weights }, lg, train] = await Promise.all([api(`/api/day?date=${today()}`), api('/api/weights'), api('/api/league/summary'), api('/api/workouts')]);
+  const [day, { weights }, lg] = await Promise.all([api(`/api/day?date=${today()}`), api('/api/weights'), api('/api/league/summary')]);
   state.leagueToday = lg.today;
   const g = goals();
   const t = day.totals;
@@ -96,16 +86,6 @@ export async function homeView() {
       h('span', { class: 'muted small' }, noSugar ? `Sugar (${noSugar} ${noSugar === 1 ? 'food has' : 'foods have'} no sugar info)` : 'Sugar'),
       h('b', { 'data-macro': 'sugar' }, `${fmt(t.sugar)} g`)));
 
-  const meals = h('div', { class: 'list' }, MEALS.map((meal) => {
-    const list = day.entries.filter((e) => e.meal === meal);
-    return h('div', { class: 'item', 'data-meal': meal },
-      h('a', { class: 'grow', href: `#/diary?date=${today()}` },
-        h('span', { class: 'name' }, MEAL_NAMES[meal]),
-        h('span', { class: 'sub' }, list.length ? list.map((e) => e.name).join(', ') : 'Nothing yet')),
-      list.length ? h('span', { class: 'num' }, fmt(sum(list, 'kcal'))) : '',
-      h('a', { class: 'plus', href: `#/add?meal=${meal}&date=${today()}`, 'aria-label': `Add to ${MEAL_NAMES[meal]}` }, icon('plus')));
-  }));
-
   const water = h('section', { class: 'card stack' },
     h('a', { class: 'row between', href: '#/water' }, h('h3', null, 'Water'), h('span', { class: 'muted', 'data-water-total': true }, `${fmtWater(day.water_ml)} of ${fmtWater(g.water_ml)}`)),
     bar(day.water_ml, g.water_ml), waterButtons(today()));
@@ -115,24 +95,21 @@ export async function homeView() {
     h('div', { class: 'row between' }, h('span', { class: 'big' }, fmtWeight(w.current)), h('span', { class: 'accent' }, `${signed(w.change)} so far`)),
     bar(w.pct, 1));
 
+  const more = h('details', { class: 'more', open: moreOpen || null, ontoggle: () => { moreOpen = more.open; } },
+    h('summary', null, 'Water and weight'),
+    h('div', { class: 'stack' }, water, weight));
+
   return h('div', { class: 'stack' },
     h('div', { class: 'head' },
       h('div', null, h('h1', null, 'Today'), h('p', { class: 'muted small' }, parseDay(today()).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))),
-      h('button', { class: 'icon-btn add-btn', 'aria-label': 'Add', onclick: addMenu }, icon('plus'))),
-    installTip(),
-    h('div', { class: 'cols' },
-      h('div', { class: 'stack' },
-        lg.matchup ? scoreboard(lg.matchup) : h('a', { class: 'board', href: '#/league', 'data-board': true }, h('p', { class: 'board-status' }, 'Your first matchup starts with the next week.')),
-        h('div', { class: 'card grid4 center', 'data-rank': true }, [['Rank', `${lg.rank}/${lg.count}`], ['Record', `${lg.record?.w || 0}-${lg.record?.l || 0}`], ['Level', String(lg.level.level)], ['Streak', `${lg.streak}d`]].map(([k, v]) => h('div', { class: 'stat' }, h('b', null, v), h('span', null, k)))),
-        calories,
-        h('section', { class: 'card stack' }, h('h3', null, 'Quick AI add'), aiAddBar())),
-      h('div', { class: 'stack' },
-        h('a', { class: 'card stack', href: '#/workouts', 'data-training': true },
-          h('div', { class: 'row between' }, h('h3', null, 'Training this week'), h('span', { class: 'muted' }, `${lg.matchup?.a.trained || 0} of ${g.workout_days || state.me.profile.workout_days || 4} days`)),
-          bar(lg.matchup?.a.trained || 0, state.me.profile.workout_days || 4),
-          h('p', { class: 'muted small' }, train.workouts[0] ? `Last: ${train.workouts[0].name}, ${niceDate(train.workouts[0].date)}` : 'No workouts yet. Tap to start one.')),
-        meals, water, weight,
-        lg.feed.length > 0 && [h('h2', null, 'League activity'), feedList(lg.feed.slice(0, 5))])));
+      h('a', { class: 'icon-btn', 'aria-label': 'Profile and settings', href: '#/profile' }, icon('user'))),
+    calories,
+    aiAddBar(),
+    h('div', { class: 'grid2' },
+      h('a', { class: 'btn', href: '#/photo' }, icon('camera'), 'Photo'),
+      h('a', { class: 'btn', href: '#/workouts' }, icon('dumbbell'), 'Workout')),
+    lg.matchup ? scoreboard(lg.matchup) : h('a', { class: 'board', href: '#/league', 'data-board': true }, h('p', { class: 'board-status' }, 'Your first matchup starts with the next week.')),
+    more);
 }
 
 // ---------- diary ----------

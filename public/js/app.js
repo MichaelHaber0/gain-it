@@ -1,8 +1,9 @@
-import { h, api, state, icon, spinner, toast, sheet, closeSheets, toMl, units } from './core.js';
-import { homeView, waterView, weightView, statsView, weightSheet, addWater, QUICK_WATER, SHORT_UNIT } from './pages.js';
-import { addView, quickAddSheet, aiAddSheet } from './food.js';
+import { h, api, state, icon, spinner, toast, closeSheets } from './core.js';
+import { homeView, waterView, weightView, statsView } from './pages.js';
+import { addView } from './food.js';
 import { scanView, photoView, leaveScanner } from './scan.js';
 import { mealsView, mealEditView } from './meals.js';
+import { installScreen } from './install.js';
 import { loginView, joinView, onboardingView, settingsView } from './account.js';
 import { leagueView, matchupView, memberView, profileView, rewardsView, adminView } from './league.js';
 import { foodView, workoutsView, workoutView } from './train.js';
@@ -16,15 +17,13 @@ const ROUTES = {
 const TAB = {
   home: 'home', water: 'home', weight: 'home', stats: 'home', league: 'league', matchup: 'league', member: 'league',
   diary: 'diary', track: 'diary', add: 'diary', scan: 'diary', photo: 'diary', workouts: 'diary', workout: 'diary', meals: 'diary', meal: 'diary',
-  rewards: 'rewards', profile: 'profile', settings: 'profile', admin: 'profile',
+  rewards: 'home', profile: 'home', settings: 'home', admin: 'home',
 };
 // Screens that show shared numbers and redraw when the server says something changed.
 const LIVE = ['home', 'league', 'matchup', 'member', 'rewards', 'profile'];
 const view = document.getElementById('view');
 const nav = document.getElementById('nav');
 let token = 0;
-
-export { addMenu };
 
 export function applyTheme() {
   const theme = state.me?.profile.theme || { accent: 'lime', bg: 'charcoal' };
@@ -39,31 +38,10 @@ function parseHash() {
   return { name: ROUTES[name] ? name : 'home', param, query: new URLSearchParams(search) };
 }
 
-function addMenu() {
-  const go = (hash) => () => { closeSheets(); location.hash = hash; };
-  const then = (fn) => () => { closeSheets(); fn(); };
-  const tile = (ic, label, onclick) => h('button', { class: 'quick', onclick }, icon(ic), label);
-  const row = (ic, label, onclick) => h('button', { class: 'item', onclick }, h('span', { class: 'tile' }, icon(ic)), h('span', { class: 'grow name' }, label), icon('right'));
-  sheet('Add', h('div', { class: 'stack' },
-    h('button', { class: 'btn primary block', onclick: then(() => aiAddSheet()) }, icon('spark'), 'Quick AI add'),
-    h('button', { class: 'btn block', onclick: go('#/workouts') }, icon('dumbbell'), 'Log a workout'),
-    h('div', { class: 'grid2' },
-      tile('search', 'Search food', go('#/add')),
-      tile('scan', 'Scan barcode', go('#/scan')),
-      tile('camera', 'Photo of meal', go('#/photo')),
-      tile('bolt', 'Quick add', then(() => quickAddSheet()))),
-    h('div', { class: 'card stack' },
-      h('h3', null, 'Water'),
-      h('div', { class: 'grid4' }, QUICK_WATER().map((v) => h('button', { class: 'btn sm', onclick: then(() => addWater(toMl(v)).catch((e) => toast(e.message, { error: true }))) }, `+${v} ${SHORT_UNIT[units().water]}`)))),
-    h('div', { class: 'list' },
-      row('meals', 'Saved meals', go('#/meals')),
-      row('scale', 'Log weight', then(() => weightSheet())))));
-}
-
 function drawNav(current) {
   const link = (name, label, ic) => h('a', { href: `#/${name}`, 'aria-current': TAB[current] === name ? 'page' : null }, icon(ic || name), label);
   nav.replaceChildren(
-    link('home', 'Home'), link('league', 'League'), link('diary', 'Track', 'plus'), link('rewards', 'Rewards', 'trophy'), link('profile', 'Profile', 'user'));
+    link('home', 'Today', 'home'), link('diary', 'Food', 'plus'), link('league', 'League'));
 }
 
 async function render({ keepScroll = false } = {}) {
@@ -129,8 +107,9 @@ async function checkReminders() {
 }
 
 async function start() {
-  view.replaceChildren(spinner());
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  await installScreen(view);
+  view.replaceChildren(spinner());
   try {
     state.me = await api('/api/me');
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
