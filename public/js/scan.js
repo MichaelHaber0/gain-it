@@ -232,6 +232,7 @@ export async function photoView({ query }) {
   const hint = h('input', { placeholder: 'Add a note (optional): 2 scoops, whole milk', maxlength: 200, 'aria-label': 'Note about the photo', hidden: true });
   const result = h('div', { class: 'stack' });
   const analyze = h('button', { class: 'btn primary block', hidden: true, onclick: () => act(analyze, run) }, 'Analyze photo');
+  hint.addEventListener('input', () => { if (image) analyze.hidden = false; });
 
   async function run() {
     result.replaceChildren(spinner(), h('p', { class: 'center muted' }, 'Estimating…'));
@@ -263,6 +264,8 @@ export async function photoView({ query }) {
       toast(`Saved ${chosen.length} item${chosen.length > 1 ? 's' : ''} to ${MEAL_NAMES[mealPick.value].toLowerCase()}`);
       location.hash = `#/diary?date=${date}`;
     }) }, 'Confirm and save');
+    // The same photo isn't sent twice by accident. Changing the note brings the button back.
+    analyze.hidden = true;
     result.replaceChildren(
       h('p', { class: 'small muted' }, `These are estimates from a photo, not measurements. ${data.notes}`),
       ...cards, field('Meal', mealPick), save);

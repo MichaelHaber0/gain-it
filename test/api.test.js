@@ -163,6 +163,11 @@ test('full API journey, persistence and isolation', async (t) => {
     delete process.env.ANTHROPIC_API_KEY;
     process.env.GROQ_API_KEY = 'groq-test';
     assert.equal((await api('/api/recognize', { method: 'POST', body: { image: PHOTO } })).items[1].name, 'White rice');
+    const groq = seen.filter((s) => s.path === '/openai/v1/chat/completions').at(-1).body;
+    assert.equal(groq.reasoning_effort, 'none');
+    assert.equal(groq.max_completion_tokens, 1500);
+    assert.equal((await api('/api/recognize', { method: 'POST', body: { image: PHOTO, hint: 'picky model' } })).items.length, 2);
+    assert.equal(seen.filter((s) => s.path === '/openai/v1/chat/completions').at(-1).body.reasoning_effort, undefined);
     await api('/api/recognize', { method: 'POST', body: { image: 'data:text/plain;base64,aGk=' }, expect: 400 });
     delete process.env.GROQ_API_KEY;
     const saved = await api('/api/entries', { method: 'POST', body: { quick: { ...a.items[0], source: 'ai' }, meal: 'dinner', date: DATE } });

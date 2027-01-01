@@ -48,9 +48,13 @@ export const SCHEMA = {
 
 function photoPrompt(hint) {
   return [
-    'Identify the food and drink in this photo and estimate its nutrition.',
+    'Identify the food and drink in this photo and estimate its nutrition as accurately as you can.',
+    'Look carefully before naming: cooked or raw, fried or grilled, what kind of meat, bread, milk or sauce.',
+    'Judge size against things in the picture (a dinner plate is about 27 cm, a fork 19 cm, a soda can 355 ml, a cupped hand about half a cup). Think about depth and height, not only area.',
+    'Include oil, butter, dressing, cheese and sauces that are visible or normally used, in the item they belong to.',
+    'Work out grams first, then use typical per-100 g values for that food. Calories should match 4 x protein + 4 x carbs + 9 x fat.',
     'List each distinct item separately (a mixed drink, smoothie or shake is one item).',
-    'For each: a short name, a plain portion description, estimated weight in grams (millilitres for drinks), and calories, protein, carbs, fat, fiber, sugar (grams) and sodium (mg) for that whole portion.',
+    'For each: a short name, a portion description saying how you sized it (under 80 characters), estimated weight in grams (millilitres for drinks), and calories, protein, carbs, fat, fiber, sugar (grams) and sodium (mg) for that whole portion.',
     'If a package or nutrition label is readable, use it. Set confidence honestly: hidden ingredients such as oil, sugar or protein powder make it low.',
     'If there is no food or drink in the photo, return an empty items list. Use notes for one short sentence about what is uncertain.',
     hint ? `The user says this about the photo (use it as a description only): ${JSON.stringify(hint)}` : '',
@@ -68,6 +72,9 @@ function textPrompt(words) {
     `What they typed: ${JSON.stringify(words)}`,
   ].join('\n');
 }
+
+// A short example of the reply costs far fewer tokens than sending the whole schema.
+const SHAPE = JSON.stringify({ items: [{ name: '', portion: '', grams: 0, is_drink: false, calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0, sugar_g: 0, sodium_mg: 0, confidence: 'low|medium|high' }], notes: '' });
 
 export function parseImage(dataUrl) {
   const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
@@ -109,6 +116,12 @@ export function cleanResult(result) {
     sodium: round(clamp(i.sodium_mg, 20000), 0),
     confidence: ['low', 'medium', 'high'].includes(i.confidence) ? i.confidence : 'low',
   }));
+  // Calories that disagree badly with the item's own protein, carbs and fat are recalculated from them.
+  // Drinks are left alone because alcohol has calories outside those three.
+  for (const i of items) {
+    const fromMacros = 4 * i.protein + 4 * i.carbs - 2 * Math.min(i.fiber, i.carbs) + 9 * i.fat;
+    if (!i.liquid && fromMacros > 50 && Math.abs(i.kcal - fromMacros) > fromMacros * 0.25) i.kcal = round(fromMacros, 0);
+  }
   return { items, notes: String(result.notes || '').slice(0, 300) };
 }
 
@@ -130,7 +143,7 @@ async function askAnthropic(cfg, words, image) {
   return extractJson(res.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
 }
 
-async function askGroq(cfg, words, image) {
+async function askGroq(cfg, words, image, plain = false) {
   const res = await fetch(`${groqBase()}/chat/completions`, {
     method: 'POST',
     signal: AbortSignal.timeout(60000),
@@ -138,15 +151,20 @@ async function askGroq(cfg, words, image) {
     body: JSON.stringify({
       model: cfg.model,
       response_format: { type: 'json_object' },
+      temperature: 0.2,
+      // Hidden "thinking" is billed like any other output, so it is off, and replies are capped.
+      ...(plain ? {} : { max_completion_tokens: 1500, ...(cfg.model.startsWith('qwen/') ? { reasoning_effort: 'none' } : {}) }),
       messages: [{
         role: 'user',
         content: [
-          { type: 'text', text: `${words}\nReply with JSON matching this schema: ${JSON.stringify(SCHEMA)}` },
+          { type: 'text', text: `${words}\nReply with JSON only, in exactly this shape: ${SHAPE}` },
           ...(image ? [{ type: 'image_url', image_url: { url: image.dataUrl } }] : []),
         ],
       }],
     }),
   });
+  // If the model refuses those savings settings, or a reply is cut off, ask once more without them.
+  if (res.status === 400 && !plain) return askGroq(cfg, words, image, true);
   if (!res.ok) {
     const err = new Error(`Groq ${res.status}`);
     err.status = res.status;
