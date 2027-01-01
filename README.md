@@ -1,12 +1,12 @@
 # GAIN IT
 
-Nutrition and bulking tracker: calories, macros, food and drinks, barcode scanning, photo estimates, water, body weight, meals and recipes, statistics and reminders. It is a small Node.js server with its own SQLite database and an iPhone web app you add to your Home Screen. It is not an App Store app.
+A private fantasy fitness league (up to 16 people) on top of a nutrition and bulking tracker: weekly head-to-head matchups, divisions, playoffs, XP, badges, workouts, and calories, macros, food and drinks, barcode scanning, photo estimates, water, body weight, meals and recipes, statistics and reminders. It is a small Node.js server with its own SQLite database and an iPhone web app you add to your Home Screen. It is not an App Store app.
 
 ## Start it
 
 1. Install [Node.js](https://nodejs.org) 22.13 or newer.
 2. Windows: double-click `start.bat`. macOS/Linux: `sh start.sh`. (Or `npm ci` then `npm start`.)
-3. Open <http://localhost:3000> and **create your account right away** — only the first account can sign up.
+3. Open <http://localhost:3000> and **create your account right away** — the first account is the commissioner. Everyone else needs the invite code from the Commissioner screen (Profile → Commissioner).
 
 The first start needs internet to install a few packages.
 
@@ -29,6 +29,15 @@ At each start the app points the name at your computer's **home network** addres
 If the page won't load, your router may block public names that point to home addresses ("DNS rebinding protection").
 
 Other ways to get HTTPS: **Tailscale** (`tailscale serve 3000`, also works away from home), a **host** running the included `Dockerfile` with `/app/storage` mounted and `TRUST_PROXY=true`, or your own certificate in `HTTPS_KEY` and `HTTPS_CERT`.
+
+## The league
+
+- The commissioner shares the invite code, manages members and divisions, corrects scores, answers disputes and sets the season dates. Every change is recorded.
+- Points are calculated on the server. The formulas are in the app (League → Scoring) and in `src/scoring.js`.
+- A season is one calendar year: 48 regular weeks and 3 playoff weeks by default. A week closes on the following Tuesday. Times are America/New_York.
+- Friends see totals and summaries, never the food diary.
+- Google sign-in: create an OAuth client ID (web application) in Google Cloud, add `https://YOUR-SITE` as an authorized JavaScript origin and `https://YOUR-SITE/api/auth/google/redirect` as a redirect URI, then paste the ID on the Commissioner screen or set `GOOGLE_CLIENT_ID`. The ID is public; no client secret is used.
+- Food and workouts are self-reported. The app limits and flags odd entries but cannot verify them.
 
 ## Keys
 
@@ -60,7 +69,7 @@ There is no "forgot password" email. Keep your password somewhere safe.
 
 `npm test` runs the server tests. `python3 test/e2e.py` runs the iPhone browser test (needs Python Playwright with WebKit and Chromium, Pillow and ffmpeg). Both use local stand-ins for Open Food Facts and the AI service.
 
-Not covered by these tests: the live DuckDNS and Let's Encrypt services, the live Open Food Facts service, a real AI key, delivery of a push notification to a device, and a physical iPhone.
+Not covered by these tests: the live DuckDNS and Let's Encrypt services, the live Open Food Facts service, a real AI key, real Google sign-in, delivery of a push notification to a device, and a physical iPhone.
 
 ## Credits
 

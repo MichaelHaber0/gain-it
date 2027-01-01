@@ -43,27 +43,70 @@ const unitFields = (u, onChange) => {
     field('Water', make('water', [['floz', 'fl oz'], ['ml', 'ml'], ['l', 'Liters']])));
 };
 
-export async function loginView() {
-  const { signupOpen } = await api('/api/status');
-  let mode = signupOpen ? 'register' : 'login';
+// Google's own button, in redirect mode so it also works from the iPhone Home Screen.
+function googleButton(clientId) {
+  const box = h('div', { class: 'google' });
+  const draw = () => {
+    window.google.accounts.id.initialize({ client_id: clientId, ux_mode: 'redirect', login_uri: `${location.origin}/api/auth/google/redirect` });
+    window.google.accounts.id.renderButton(box, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', width: Math.min(340, window.innerWidth - 48) });
+  };
+  if (window.google?.accounts) setTimeout(draw);
+  else document.head.append(h('script', { src: 'https://accounts.google.com/gsi/client', async: true, onload: draw, onerror: () => box.append("Google sign-in didn't load. Use email below.") }));
+  return box;
+}
+
+const enter = async () => {
+  state.me = await api('/api/me');
+  applyTheme();
+  location.hash = !state.me.member ? '#/join' : state.me.profile.onboarded ? '#/home' : '#/onboarding';
+};
+
+export async function joinView() {
+  const username = h('input', { required: true, minlength: 3, maxlength: 20, name: 'username', autocomplete: 'nickname' });
+  const invite = h('input', { required: true, maxlength: 12, name: 'invite', autocapitalize: 'characters', autocomplete: 'off' });
+  const needsCode = state.me.needsCode;
+  const leave = h('button', { class: 'btn plain', type: 'button', onclick: (e) => act(e.currentTarget, async () => {
+    await api('/api/auth/logout', { method: 'POST', body: {} });
+    state.me = null;
+    location.hash = '#/login';
+  }) }, 'Sign out');
+  if (state.me.user.removed) return h('div', { class: 'auth' }, h('h1', null, 'Removed'), h('p', { class: 'muted center' }, 'Your commissioner removed this account from the league. Ask them to let you back in.'), leave);
+  return h('form', { class: 'auth', onsubmit: submitForm(async () => {
+    await api('/api/league/join', { method: 'POST', body: { username: username.value, invite: invite.value } });
+    await enter();
+  }) },
+    h('div', { class: 'center' }, h('h1', null, 'Join the league'), h('p', { class: 'muted' }, needsCode ? 'Pick your name and enter the code from your commissioner.' : 'Pick your name. You will be the commissioner.')),
+    field('Username', username), needsCode && field('Invitation code', invite),
+    h('button', { class: 'btn primary block', type: 'submit' }, 'Join'), leave);
+}
+
+export async function loginView({ query }) {
+  const { needsInvite, googleClientId } = await api('/api/status');
+  let mode = needsInvite ? 'login' : 'register';
+  const username = h('input', { minlength: 3, maxlength: 20, name: 'username', autocomplete: 'nickname' });
+  const invite = h('input', { maxlength: 12, name: 'invite', autocapitalize: 'characters', autocomplete: 'off' });
+  const extra = h('div', { class: 'stack' });
   const email = h('input', { type: 'email', required: true, autocomplete: 'email', name: 'email' });
   const password = h('input', { type: 'password', required: true, minlength: 8, name: 'password' });
   const button = h('button', { class: 'btn primary block', type: 'submit' });
   const draw = () => {
     button.textContent = mode === 'login' ? 'Sign in' : 'Create account';
+    extra.replaceChildren(...(mode === 'register' ? [field('Username', username), ...(needsInvite ? [field('Invitation code', invite)] : [])] : []));
+    username.required = mode === 'register';
+    invite.required = mode === 'register' && needsInvite;
     password.setAttribute('autocomplete', mode === 'login' ? 'current-password' : 'new-password');
   };
   draw();
   return h('form', { class: 'auth', onsubmit: submitForm(async () => {
-    await api(`/api/auth/${mode}`, { method: 'POST', body: { email: email.value, password: password.value } });
-    state.me = await api('/api/me');
-    applyTheme();
-    location.hash = state.me.profile.onboarded ? '#/home' : '#/onboarding';
+    await api(`/api/auth/${mode}`, { method: 'POST', body: { email: email.value, password: password.value, ...(mode === 'register' ? { username: username.value, invite: invite.value } : {}) } });
+    await enter();
   }) },
     h('img', { class: 'logo', src: '/icons/icon-192.png', alt: '' }),
-    h('div', { class: 'center' }, h('h1', null, 'GAIN IT'), h('p', { class: 'muted' }, 'Eat enough. Lift. Grow.')),
-    signupOpen ? segmented([['register', 'New account'], ['login', 'Sign in']], mode, (m) => { mode = m; draw(); }) : '',
-    field('Email', email), field('Password (8+ characters)', password), button);
+    h('div', { class: 'center' }, h('h1', null, 'GAIN IT'), h('p', { class: 'muted' }, 'Your private fantasy fitness league.')),
+    query?.get('error') && h('p', { class: 'danger center small' }, "Google sign-in didn't work. Try again."),
+    googleClientId && googleButton(googleClientId),
+    segmented([['register', 'New account'], ['login', 'Sign in']], mode, (m) => { mode = m; draw(); }),
+    field('Email', email), field('Password (8+ characters)', password), extra, button);
 }
 
 export async function onboardingView() {
@@ -258,19 +301,20 @@ function exportSheet() {
 function accountSheet() {
   const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   const next = h('input', { type: 'password', autocomplete: 'new-password', minlength: 8, required: true });
+  const hasPassword = state.me.user.password;
   const deleteAccount = () => {
-    const password = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+    const password = h('input', hasPassword ? { type: 'password', autocomplete: 'current-password', required: true } : { required: true, autocapitalize: 'characters' });
     sheet('Delete account', h('form', { class: 'stack', onsubmit: submitForm(async () => {
-      await api('/api/account', { method: 'DELETE', body: { password: password.value } });
+      await api('/api/account', { method: 'DELETE', body: hasPassword ? { password: password.value } : { confirm: password.value } });
       state.me = null;
       closeSheets();
       location.hash = '#/login';
     }) }, h('p', { class: 'muted' }, 'This permanently removes your account and all data. Export first if you want a copy.'),
-      field('Your password', password), h('button', { class: 'btn del block', type: 'submit' }, 'Delete everything')));
+      field(hasPassword ? 'Your password' : 'Type DELETE to confirm', password), h('button', { class: 'btn del block', type: 'submit' }, 'Delete everything')));
   };
   sheet('Account', h('div', { class: 'stack' },
     h('p', { class: 'muted' }, state.me.user.email),
-    h('form', { class: 'card stack', onsubmit: submitForm(async () => {
+    hasPassword && h('form', { class: 'card stack', onsubmit: submitForm(async () => {
       await api('/api/account/password', { method: 'POST', body: { current: current.value, next: next.value } });
       closeSheets();
       toast('Password changed');
@@ -314,8 +358,8 @@ export async function settingsView() {
   const row = (ic, title, value, onclick) => h('button', { class: 'item', onclick }, content(ic, title, value));
 
   return h('div', { class: 'stack' },
-    header('Settings'),
-    h('div', { class: 'list' }, h('a', { class: 'item', href: '#/meals' }, content('meals', 'Meals & recipes'))),
+    header('Settings', '#/profile'),
+    h('div', { class: 'list' }, h('a', { class: 'item', href: '#/meals' }, content('meals', 'Meals & recipes')), h('a', { class: 'item', href: '#/stats' }, content('stats', 'Nutrition, weight & water trends'))),
     h('div', { class: 'list' },
       row('user', 'Profile', `${p.age} yrs`, profileSheet),
       row('target', 'Daily goals', `${fmt(p.goals.calories)} kcal`, goalsSheet),

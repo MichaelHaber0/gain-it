@@ -48,9 +48,9 @@ test('full API journey, persistence and isolation', async (t) => {
     await api('/api/auth/register', { method: 'POST', body: { email: 'bad', password: 'longenough' }, expect: 400 });
     await api('/api/auth/register', { method: 'POST', body: { email: 'a@b.co', password: 'short' }, expect: 400 });
     await api('/api/auth/register', { method: 'POST', body: { email: 'a@b.co', password: 'password123' }, headers: { 'x-requested-with': '' }, expect: 403 });
-    await api('/api/auth/register', { method: 'POST', body: { email: 'a@b.co', password: 'password123' } });
-    assert.equal((await api('/api/me')).user.email, 'a@b.co');
-    // Sign-up closes after the first account unless ALLOW_SIGNUP=true.
+    await api('/api/auth/register', { method: 'POST', body: { email: 'a@b.co', password: 'password123', username: 'Owner' } });
+    assert.equal((await api('/api/me')).member.role, 'commissioner');
+    // After the first account, an invitation code is required.
     await client(base)('/api/auth/register', { method: 'POST', body: { email: 'x@y.co', password: 'password123' }, expect: 403 });
     await client(base)('/api/auth/login', { method: 'POST', body: { email: 'a@b.co', password: 'wrongpassword' }, expect: 401 });
   });
@@ -282,9 +282,9 @@ test('full API journey, persistence and isolation', async (t) => {
   });
 
   await t.test('second user is isolated; password change; account deletion', async () => {
-    process.env.ALLOW_SIGNUP = 'true';
+    const invite = (await api('/api/admin')).invite;
     const other = client(base);
-    await other('/api/auth/register', { method: 'POST', body: { email: 'o@b.co', password: 'password123' } });
+    await other('/api/auth/register', { method: 'POST', body: { email: 'o@b.co', password: 'password123', username: 'Other', invite } });
     const day = await api(`/api/day?date=${DATE}`);
     await other(`/api/entries/${day.entries[0].id}`, { method: 'DELETE', expect: 404 });
     await other(`/api/entries/${day.entries[0].id}`, { method: 'PATCH', body: { qty: 3 }, expect: 404 });
@@ -294,11 +294,13 @@ test('full API journey, persistence and isolation', async (t) => {
     await api('/api/account/password', { method: 'POST', body: { current: 'nope', next: 'password456' }, expect: 403 });
     await api('/api/account/password', { method: 'POST', body: { current: 'password123', next: 'password456' } });
     await api('/api/me');
+    // The commissioner stays while the league has other members.
+    await api('/api/account', { method: 'DELETE', body: { password: 'password456' }, expect: 403 });
+    await other('/api/account', { method: 'DELETE', body: { password: 'password123' } });
     await api('/api/account', { method: 'DELETE', body: { password: 'password456' } });
     await api('/api/me', { expect: 401 });
     assert.equal(app.db.prepare('SELECT COUNT(*) n FROM entries WHERE user_id=1').get().n, 0);
     assert.equal(app.db.prepare('SELECT COUNT(*) n FROM ai_keys').get().n, 0);
-    delete process.env.ALLOW_SIGNUP;
   });
 
   await t.test('static files, traversal and headers', async () => {

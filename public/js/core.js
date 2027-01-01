@@ -49,6 +49,10 @@ const ICONS = {
   lock: 'M6 11h12v9H6zm2 0V8a4 4 0 0 1 8 0v3',
   image: 'M4 5h16v14H4zm0 11 5-5 4 4 3-3 4 4M15.5 9h.01',
   keypad: 'M4 6h16v12H4zm3 4h.01M11 10h.01M15 10h.01M8 14h8',
+  trophy: 'M8 4h8v5a4 4 0 0 1-8 0zm0 2H4v1a4 4 0 0 0 4 4m8-5h4v1a4 4 0 0 1-4 4m-4 2v4m-4 3h8m-6-3h4v3h-4z',
+  dumbbell: 'M3 9v6m3-9v12m12-12v12m3-9v6M6 12h12',
+  league: 'M4 21V11h5v10m0 0V4h6v17m0 0v-7h5v7M2 21h20',
+  shield: 'M12 3 4 6v6c0 5 4 8 8 9 4-1 8-4 8-9V6z',
 };
 export const icon = (name) => h('svg:svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('svg:path', { d: ICONS[name] }));
 
@@ -67,6 +71,10 @@ export async function api(url, { method = 'GET', body } = {}) {
   if (!res.ok) {
     const err = new Error(data.error || `Request failed (${res.status}).`);
     Object.assign(err, { status: res.status, code: data.code, data });
+    if (data.code === 'NOT_MEMBER' && state.me) {
+      state.me.member = null;
+      location.hash = '#/join';
+    }
     if (res.status === 401 && state.me) {
       state.me = null;
       location.hash = '#/login';

@@ -10,6 +10,9 @@ import { HttpError, num, str, oneOf, isoDate, MEALS, round } from './util.js';
 import { calculateTargets, bmi, ACTIVITY } from './targets.js';
 import * as foods from './foods.js';
 import { aiConfig, checkKey, describe, recognize } from './ai.js';
+import { createLeague, LEAGUE_SCHEMA } from './league.js';
+import { workoutRoutes, WORKOUT_SCHEMA } from './workouts.js';
+import { verifyGoogle } from './google.js';
 import { DEFAULT_REMINDERS, dueReminders, setupPush, sendPush, startScheduler } from './reminders.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,6 +27,7 @@ function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
 }
 function checkPassword(password, stored) {
   const [salt, hash] = stored.split(':');
+  if (!hash) return false; // Google-only account
   return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), crypto.scryptSync(String(password), salt, 64));
 }
 
@@ -246,13 +250,13 @@ const VENDOR = {
   '/vendor/zxing_reader.wasm': 'node_modules/zxing-wasm/dist/reader/zxing_reader.wasm',
 };
 const SECURITY = {
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
 };
 
-async function readBody(req, limit) {
+async function readRaw(req, limit) {
   const chunks = [];
   let size = 0;
   for await (const c of req) {
@@ -260,9 +264,14 @@ async function readBody(req, limit) {
     if (size > limit) throw new HttpError(413, 'That upload is too large.');
     chunks.push(c);
   }
-  if (!size) return {};
+  return Buffer.concat(chunks);
+}
+
+async function readBody(req, limit) {
+  const raw = await readRaw(req, limit);
+  if (!raw.length) return {};
   try {
-    const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const v = JSON.parse(raw.toString('utf8'));
     return v && typeof v === 'object' ? v : {};
   } catch {
     throw new HttpError(400, 'The request was not valid JSON.');
@@ -271,7 +280,20 @@ async function readBody(req, limit) {
 
 export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'storage', 'gainit.db'), certificate: issued } = {}) {
   const db = openDb(dbFile);
+  db.exec(WORKOUT_SCHEMA + LEAGUE_SCHEMA);
   const vapidKey = setupPush(db);
+  const league = createLeague(db, { readProfile: (d, id) => readProfile(d, id) });
+  const googleClientId = () => process.env.GOOGLE_CLIENT_ID || league.meta('google_client_id') || '';
+  // Open pages are told when anything changes, and then reload what they show.
+  const streams = new Map();
+  let pending = null;
+  const broadcast = () => {
+    pending ||= setTimeout(() => {
+      pending = null;
+      for (const res of streams.keys()) res.write('data: changed\n\n');
+    }, 400);
+  };
+  const STREAM = Symbol('stream');
   const attempts = new Map();
   const aiUse = new Map();
 
@@ -299,7 +321,7 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
   const route = (method, pattern, handler, opts = {}) => {
     const keys = [];
     const re = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; })}$`);
-    routes.push({ method, re, keys, handler, auth: opts.auth !== false, limit: opts.limit || 200_000 });
+    routes.push({ method, re, keys, handler, auth: opts.auth !== false, anyone: !!opts.anyone, limit: opts.limit || 200_000 });
   };
 
   // ----- auth -----
@@ -310,15 +332,24 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     if (password.length < 8 || password.length > 200) throw new HttpError(400, 'Password needs at least 8 characters.');
     return { email, password };
   };
-  const signupOpen = () => process.env.ALLOW_SIGNUP === 'true' || !db.prepare('SELECT 1 FROM users LIMIT 1').get();
+  const firstUser = () => db.prepare('SELECT MIN(id) id FROM users').get().id;
+  const checkInvite = (code, key) => {
+    limitAttempts(`invite:${key}`);
+    if (String(code || '').trim().toUpperCase() !== league.inviteCode()) throw new HttpError(403, 'That invitation code is not right. Ask your commissioner.');
+  };
 
-  route('GET', '/api/status', () => ({ signupOpen: signupOpen() }), { auth: false });
+  route('GET', '/api/status', () => ({ needsInvite: !!firstUser(), googleClientId: googleClientId() }), { auth: false });
   route('POST', '/api/auth/register', ({ req, res, body, ip }) => {
     limitAttempts(`reg:${ip}`);
     const { email, password } = credentials(body);
-    if (!signupOpen()) throw new HttpError(403, 'Sign-up is closed on this server. Set ALLOW_SIGNUP=true to add accounts.');
+    const invited = !!firstUser();
+    if (invited) checkInvite(body.invite, ip);
     if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) throw new HttpError(409, 'That email already has an account.');
-    const id = Number(db.prepare('INSERT INTO users(email,pass) VALUES(?,?)').run(email, hashPassword(password)).lastInsertRowid);
+    const id = tx(db, () => {
+      const made = Number(db.prepare('INSERT INTO users(email,pass) VALUES(?,?)').run(email, hashPassword(password)).lastInsertRowid);
+      if (body.username !== undefined) league.join(made, body.username);
+      return made;
+    });
     session(req, res, id);
     return { ok: true };
   }, { auth: false });
@@ -335,6 +366,21 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     db.prepare('DELETE FROM sessions WHERE token=?').run(sha(tokenOf(req) || ''));
     cookie(req, res, '', 0);
     return { ok: true };
+  }, { anyone: true });
+  // The existing owner of this server needs no code; everyone after them does.
+  route('POST', '/api/league/join', ({ user, body, ip }) => {
+    if (league.members(true).length || user.id !== firstUser()) checkInvite(body.invite, `${ip}:${user.id}`);
+    tx(db, () => league.join(user.id, body.username));
+    return me(user);
+  }, { anyone: true });
+  route('GET', '/api/events', ({ req, res, user }) => {
+    for (const [other, id] of streams) if (id === user.id && [...streams.values()].filter((x) => x === id).length >= 4) { other.end(); streams.delete(other); break; }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    res.write('retry: 5000\n\n');
+    streams.set(res, user.id);
+    const beat = setInterval(() => res.write(': ok\n\n'), 25000);
+    req.on('close', () => { clearInterval(beat); streams.delete(res); });
+    return STREAM;
   });
   route('POST', '/api/account/password', ({ req, res, user, body }) => {
     if (!checkPassword(body.current, user.pass)) throw new HttpError(403, 'Current password is incorrect.');
@@ -345,11 +391,13 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     return { ok: true };
   });
   route('DELETE', '/api/account', ({ req, res, user, body }) => {
-    if (!checkPassword(body.password, user.pass)) throw new HttpError(403, 'Password is incorrect.');
+    if (user.pass.includes(':') ? !checkPassword(body.password, user.pass) : body.confirm !== 'DELETE') throw new HttpError(403, user.pass.includes(':') ? 'Password is incorrect.' : 'Type DELETE to confirm.');
+    if (league.member(user.id)?.role === 'commissioner' && league.members().length > 1) throw new HttpError(403, "The commissioner account is permanent while the league has members.");
+    league.drop(user.id);
     db.prepare('DELETE FROM users WHERE id=?').run(user.id);
     cookie(req, res, '', 0);
     return { ok: true };
-  });
+  }, { anyone: true });
 
   // ----- profile -----
   // Saved AI keys are only ever read here on the server: they are not sent back or exported.
@@ -358,9 +406,11 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     const profile = readProfile(db, user.id);
     const own = ownKey(user.id);
     const ai = aiConfig(own);
-    return { user: { email: user.email }, profile, ai: { configured: !!ai, provider: ai?.provider || null, saved: own ? { provider: own.provider, ends: own.key.slice(-4) } : null }, vapidKey };
+    const m = league.member(user.id);
+    const member = m && m.status === 'active' ? { id: m.user_id, username: m.username, role: m.role, division: m.division, avatar: m.avatar, privacy: { nutrition: true, workouts: true, ...JSON.parse(m.privacy) } } : null;
+    return { user: { email: user.email, password: user.pass.includes(':'), removed: m?.status === 'removed' }, member, needsCode: !member && (league.members(true).length > 0 || user.id !== firstUser()), profile, ai: { configured: !!ai, provider: ai?.provider || null, saved: own ? { provider: own.provider, ends: own.key.slice(-4) } : null }, vapidKey };
   };
-  route('GET', '/api/me', ({ user }) => me(user));
+  route('GET', '/api/me', ({ user }) => me(user), { anyone: true });
   route('POST', '/api/targets/preview', ({ user, body }) => {
     const p = { ...readProfile(db, user.id) };
     mergeStats(p, body);
@@ -371,8 +421,10 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
   route('PUT', '/api/profile', ({ user, body }) => {
     const p = readProfile(db, user.id);
     const wasOnboarded = p.onboarded;
+    league.lockWeek(user.id);
     mergeStats(p, body);
     checkSafety(p);
+    if (body.workout_days !== undefined) p.workout_days = Math.round(num(body.workout_days, 'Training days a week', 3, 5));
     if (body.units) {
       p.units = {
         weight: oneOf(body.units.weight ?? p.units.weight, 'Weight unit', ['kg', 'lb']),
@@ -442,6 +494,8 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     if (body.qty !== undefined || body.unit !== undefined) Object.assign(e, amount({ qty: body.qty ?? e.qty, unit: body.unit ?? e.unit }, e.serving_g));
     if (body.totals) Object.assign(e, per100FromTotals(body.totals, e.grams));
     const cols = ['meal', 'date', 'name', 'qty', 'unit', 'grams', ...NUTRIENTS];
+    // Changing the amount or day of food counts as logging it again, now.
+    if (body.qty !== undefined || body.unit !== undefined || body.totals || body.date !== undefined) db.prepare('UPDATE entries SET created_at=? WHERE id=?').run(Date.now(), e.id);
     db.prepare(`UPDATE entries SET ${cols.map((c) => `${c}=?`).join(',')} WHERE id=?`).run(...cols.map((c) => e[c] ?? null), e.id);
     return entryOut(ownEntry(db, user.id, e.id));
   });
@@ -585,6 +639,7 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
 
   // ----- weight -----
   const afterWeight = (userId) => {
+    league.lockWeek(userId);
     const p = readProfile(db, userId);
     const latest = latestWeight(db, userId);
     if (latest) {
@@ -622,6 +677,7 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     res.setHeader('Content-Disposition', 'attachment; filename="gain-it-export.json"');
     return {
       exported_at: new Date().toISOString(), email: user.email, profile: readProfile(db, user.id), entries, water, weights,
+      workouts: db.prepare('SELECT date, name, minutes, exercises FROM workouts WHERE user_id=? ORDER BY date, id').all(user.id).map((w) => ({ ...w, exercises: JSON.parse(w.exercises) })),
       custom_foods: db.prepare('SELECT * FROM foods WHERE owner=?').all(user.id).map((f) => foods.foodOut(f)),
       meals_and_recipes: db.prepare('SELECT * FROM recipes WHERE user_id=?').all(user.id).map((r) => recipeOut(db, r)),
     };
@@ -643,6 +699,40 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     if (db.prepare('SELECT 1 FROM push_subs WHERE user_id=?').get(user.id)) return { reminders: [] };
     return { reminders: dueReminders(db, user.id, readProfile(db, user.id)) };
   });
+
+  workoutRoutes(route, db, league.today);
+  league.routes(route);
+
+  // Google sends the person back here with a signed token (redirect mode works inside iPhone web apps).
+  async function googleReturn(req, res) {
+    const go = (hash) => { res.writeHead(303, { Location: `/#/${hash}` }); res.end(); };
+    try {
+      const form = new URLSearchParams((await readRaw(req, 20000)).toString('utf8'));
+      const csrf = /(?:^|;\s*)g_csrf_token=([^;]+)/.exec(req.headers.cookie || '')?.[1];
+      if (!csrf || csrf !== form.get('g_csrf_token')) throw new HttpError(403, 'Request blocked.');
+      if (!googleClientId()) throw new HttpError(403, 'Google sign-in is not set up.');
+      const who = await verifyGoogle(form.get('credential'), googleClientId());
+      const id = tx(db, () => {
+        const linked = db.prepare('SELECT user_id FROM google_ids WHERE sub=?').get(who.sub);
+        if (linked) return linked.user_id;
+        let userId = db.prepare('SELECT id FROM users WHERE email=?').get(who.email)?.id;
+        if (userId) {
+          // Google has proved the email, so earlier sessions and passwords (except the owner's) are dropped.
+          db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId);
+          if (userId !== firstUser()) db.prepare("UPDATE users SET pass='!' WHERE id=?").run(userId);
+        } else {
+          userId = Number(db.prepare("INSERT INTO users(email,pass) VALUES(?,'!')").run(who.email).lastInsertRowid);
+        }
+        db.prepare('INSERT INTO google_ids VALUES(?,?)').run(who.sub, userId);
+        return userId;
+      });
+      session(req, res, id);
+      return go('home');
+    } catch (err) {
+      if (!(err instanceof HttpError)) console.error(err);
+      return go('login?error=google');
+    }
+  }
 
   function serveStatic(req, res, pathname) {
     let file = VENDOR[pathname] ? path.join(root, VENDOR[pathname]) : null;
@@ -671,6 +761,7 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
     }
     try {
       if (!pathname.startsWith('/api/')) return serveStatic(req, res, pathname);
+      if (req.method === 'POST' && pathname === '/api/auth/google/redirect') return await googleReturn(req, res);
       const match = routes.find((r) => r.method === req.method && r.re.test(pathname));
       if (!match) throw new HttpError(404, 'Unknown request.');
       if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'gainit') throw new HttpError(403, 'Request blocked.');
@@ -679,12 +770,19 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
         const token = tokenOf(req);
         user = token && db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?').get(sha(token), Date.now());
         if (!user) throw new HttpError(401, 'Please sign in.');
+        // Private league: nothing else works until you have joined with the code.
+        if (!match.anyone && league.member(user.id)?.status !== 'active') throw new HttpError(403, 'Join the league first.', 'NOT_MEMBER');
       }
       const values = match.re.exec(pathname).slice(1);
       const params = Object.fromEntries(match.keys.map((k, i) => [k, values[i]]));
       const body = req.method === 'GET' ? {} : await readBody(req, match.limit);
       const ip = process.env.TRUST_PROXY === 'true' ? String(req.headers['x-forwarded-for'] || '').split(',')[0] : req.socket.remoteAddress;
       const out = await match.handler({ req, res, user, body, params, query: url.searchParams, ip });
+      if (out === STREAM) return undefined;
+      if (req.method !== 'GET' && user) {
+        league.sync(user.id);
+        broadcast();
+      }
       res.setHeader('Cache-Control', 'no-store');
       if (out && typeof out.raw === 'string') return res.end(out.raw);
       res.setHeader('Content-Type', 'application/json');
@@ -701,7 +799,7 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
   const own = process.env.HTTPS_KEY && process.env.HTTPS_CERT ? { key: fs.readFileSync(process.env.HTTPS_KEY), cert: fs.readFileSync(process.env.HTTPS_CERT) } : null;
   const tls = issued ? { key: issued.key, cert: issued.cert } : own;
   const server = tls ? https.createServer(tls, handle) : http.createServer(handle);
-  return { server, db, tls };
+  return { server, db, tls, league };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -721,8 +819,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`\nHTTPS setup failed: ${err.message}\nStarting without it. The live camera and notifications need HTTPS.\n`);
     duck = null;
   }
-  const { server, db, tls } = createApp({ certificate: issued });
+  const { server, db, tls, league } = createApp({ certificate: issued });
   startScheduler(db);
+  const closeWeeks = () => { try { league.tick(); } catch (err) { console.error('League tick failed:', err.message); } };
+  closeWeeks();
+  setInterval(closeWeeks, 3600_000).unref();
   const host = process.env.HOST || '0.0.0.0';
   // With a certificate, use the standard https port so the address needs no number after it.
   let port = Number(process.env.PORT) || (issued ? 443 : 3000);

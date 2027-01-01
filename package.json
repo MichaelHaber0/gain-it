@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
-    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+    "test": "node --test test/api.test.js test/duckdns.test.js test/league.test.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

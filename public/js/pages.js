@@ -1,7 +1,8 @@
 // Today, Diary and the three Progress screens (nutrition, weight, water).
 import { h, api, state, sheet, toast, act, submitForm, field, numberInput, select, segmented, icon, empty, header, bar, ring, barChart, lineChart, fmt, trim, today, addDays, niceDate, shortDate, parseDay, iso, units, toDisplayWeight, toKg, fmtWeight, waterValue, waterInput, toMl, fmtWater, UNIT_LABEL, MEALS, MEAL_NAMES } from './core.js';
 import { entrySheet, aiAddBar } from './food.js';
-import { refresh } from './app.js';
+import { refresh, addMenu } from './app.js';
+import { scoreboard, feedList } from './league.js';
 
 const goals = () => state.me.profile.goals;
 const sum = (list, k) => list.reduce((s, x) => s + (x[k] || 0), 0);
@@ -74,7 +75,8 @@ function installTip() {
 export async function homeView() {
   state.date = today();
   state.meal = null;
-  const [day, { weights }] = await Promise.all([api(`/api/day?date=${today()}`), api('/api/weights')]);
+  const [day, { weights }, lg, train] = await Promise.all([api(`/api/day?date=${today()}`), api('/api/weights'), api('/api/league/summary'), api('/api/workouts')]);
+  state.leagueToday = lg.today;
   const g = goals();
   const t = day.totals;
   const left = g.calories - t.kcal;
@@ -115,11 +117,22 @@ export async function homeView() {
 
   return h('div', { class: 'stack' },
     h('div', { class: 'head' },
-      h('div', null, h('p', { class: 'eyebrow' }, parseDay(today()).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })), h('h1', null, 'Today')),
-      h('span', { class: 'brand' }, 'GAIN ', h('b', null, 'IT'))),
-    installTip(), calories,
-    h('section', { class: 'card stack' }, h('h3', null, 'Quick AI add'), aiAddBar()),
-    meals, water, weight);
+      h('div', null, h('h1', null, 'Today'), h('p', { class: 'muted small' }, parseDay(today()).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))),
+      h('button', { class: 'icon-btn add-btn', 'aria-label': 'Add', onclick: addMenu }, icon('plus'))),
+    installTip(),
+    h('div', { class: 'cols' },
+      h('div', { class: 'stack' },
+        lg.matchup ? scoreboard(lg.matchup) : h('a', { class: 'board', href: '#/league', 'data-board': true }, h('p', { class: 'board-status' }, 'Your first matchup starts with the next week.')),
+        h('div', { class: 'card grid4 center', 'data-rank': true }, [['Rank', `${lg.rank}/${lg.count}`], ['Record', `${lg.record?.w || 0}-${lg.record?.l || 0}`], ['Level', String(lg.level.level)], ['Streak', `${lg.streak}d`]].map(([k, v]) => h('div', { class: 'stat' }, h('b', null, v), h('span', null, k)))),
+        calories,
+        h('section', { class: 'card stack' }, h('h3', null, 'Quick AI add'), aiAddBar())),
+      h('div', { class: 'stack' },
+        h('a', { class: 'card stack', href: '#/workouts', 'data-training': true },
+          h('div', { class: 'row between' }, h('h3', null, 'Training this week'), h('span', { class: 'muted' }, `${lg.matchup?.a.trained || 0} of ${g.workout_days || state.me.profile.workout_days || 4} days`)),
+          bar(lg.matchup?.a.trained || 0, state.me.profile.workout_days || 4),
+          h('p', { class: 'muted small' }, train.workouts[0] ? `Last: ${train.workouts[0].name}, ${niceDate(train.workouts[0].date)}` : 'No workouts yet. Tap to start one.')),
+        meals, water, weight,
+        lg.feed.length > 0 && [h('h2', null, 'League activity'), feedList(lg.feed.slice(0, 5))])));
 }
 
 // ---------- diary ----------

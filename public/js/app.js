@@ -1,19 +1,30 @@
 import { h, api, state, icon, spinner, toast, sheet, closeSheets, toMl, units } from './core.js';
-import { homeView, diaryView, waterView, weightView, statsView, weightSheet, addWater, QUICK_WATER, SHORT_UNIT } from './pages.js';
+import { homeView, waterView, weightView, statsView, weightSheet, addWater, QUICK_WATER, SHORT_UNIT } from './pages.js';
 import { addView, quickAddSheet, aiAddSheet } from './food.js';
 import { scanView, photoView, leaveScanner } from './scan.js';
 import { mealsView, mealEditView } from './meals.js';
-import { loginView, onboardingView, settingsView } from './account.js';
+import { loginView, joinView, onboardingView, settingsView } from './account.js';
+import { leagueView, matchupView, memberView, profileView, rewardsView, adminView } from './league.js';
+import { foodView, workoutsView, workoutView } from './train.js';
 
 const ROUTES = {
-  home: homeView, diary: diaryView, add: addView, scan: scanView, photo: photoView, meals: mealsView, meal: mealEditView,
+  home: homeView, diary: foodView, track: foodView, workouts: workoutsView, workout: workoutView, join: joinView,
+  league: leagueView, matchup: matchupView, member: memberView, profile: profileView, rewards: rewardsView, admin: adminView, add: addView, scan: scanView, photo: photoView, meals: mealsView, meal: mealEditView,
   water: waterView, weight: weightView, stats: statsView, settings: settingsView, login: loginView, onboarding: onboardingView,
 };
 // Which tab stays lit on each screen.
-const TAB = { home: 'home', add: 'home', scan: 'home', photo: 'home', diary: 'diary', stats: 'stats', weight: 'stats', water: 'stats', settings: 'settings', meals: 'settings', meal: 'settings' };
+const TAB = {
+  home: 'home', water: 'home', weight: 'home', stats: 'home', league: 'league', matchup: 'league', member: 'league',
+  diary: 'diary', track: 'diary', add: 'diary', scan: 'diary', photo: 'diary', workouts: 'diary', workout: 'diary', meals: 'diary', meal: 'diary',
+  rewards: 'rewards', profile: 'profile', settings: 'profile', admin: 'profile',
+};
+// Screens that show shared numbers and redraw when the server says something changed.
+const LIVE = ['home', 'league', 'matchup', 'member', 'rewards', 'profile'];
 const view = document.getElementById('view');
 const nav = document.getElementById('nav');
 let token = 0;
+
+export { addMenu };
 
 export function applyTheme() {
   const theme = state.me?.profile.theme || { accent: 'lime', bg: 'charcoal' };
@@ -35,6 +46,7 @@ function addMenu() {
   const row = (ic, label, onclick) => h('button', { class: 'item', onclick }, h('span', { class: 'tile' }, icon(ic)), h('span', { class: 'grow name' }, label), icon('right'));
   sheet('Add', h('div', { class: 'stack' },
     h('button', { class: 'btn primary block', onclick: then(() => aiAddSheet()) }, icon('spark'), 'Quick AI add'),
+    h('button', { class: 'btn block', onclick: go('#/workouts') }, icon('dumbbell'), 'Log a workout'),
     h('div', { class: 'grid2' },
       tile('search', 'Search food', go('#/add')),
       tile('scan', 'Scan barcode', go('#/scan')),
@@ -51,22 +63,22 @@ function addMenu() {
 function drawNav(current) {
   const link = (name, label, ic) => h('a', { href: `#/${name}`, 'aria-current': TAB[current] === name ? 'page' : null }, icon(ic || name), label);
   nav.replaceChildren(
-    link('home', 'Today'), link('diary', 'Diary'),
-    h('button', { class: 'fab', 'aria-label': 'Add', onclick: addMenu }, h('span', null, icon('plus'))),
-    link('stats', 'Progress'), link('settings', 'Settings', 'gear'));
+    link('home', 'Home'), link('league', 'League'), link('diary', 'Track', 'plus'), link('rewards', 'Rewards', 'trophy'), link('profile', 'Profile', 'user'));
 }
 
 async function render({ keepScroll = false } = {}) {
   const mine = ++token;
   const route = parseHash();
   if (!state.me && route.name !== 'login') { location.hash = '#/login'; return; }
-  if (state.me && !state.me.profile.onboarded && route.name !== 'onboarding') { location.hash = '#/onboarding'; return; }
-  if (state.me?.profile.onboarded && (route.name === 'login' || route.name === 'onboarding')) { location.hash = '#/home'; return; }
-  const bare = route.name === 'login' || route.name === 'onboarding';
+  if (state.me && !state.me.member && route.name !== 'join') { location.hash = '#/join'; return; }
+  if (state.me?.member && !state.me.profile.onboarded && route.name !== 'onboarding') { location.hash = '#/onboarding'; return; }
+  if (state.me?.member && (route.name === 'join' || (state.me.profile.onboarded && (route.name === 'login' || route.name === 'onboarding')))) { location.hash = '#/home'; return; }
+  const bare = ['login', 'join', 'onboarding'].includes(route.name);
+  if (!bare) listen();
   nav.hidden = bare;
   if (!bare) drawNav(route.name);
   // A day or meal picked in the diary only applies to the screens reached from it.
-  if (!['diary', 'add', 'scan', 'photo', 'meals', 'meal'].includes(route.name)) { state.date = null; state.meal = null; }
+  if (!['diary', 'track', 'add', 'scan', 'photo', 'meals', 'meal'].includes(route.name)) { state.date = null; state.meal = null; }
   const scroll = window.scrollY;
   const wait = keepScroll ? null : setTimeout(() => mine === token && view.replaceChildren(spinner()), 150);
   try {
@@ -84,7 +96,22 @@ async function render({ keepScroll = false } = {}) {
 
 // Re-draw after a change. Screens with unsaved work (add, scan, photo, meal editor) are left in place.
 export function refresh() {
-  if (!['add', 'scan', 'photo', 'meal', 'onboarding'].includes(parseHash().name)) render({ keepScroll: true });
+  if (!['add', 'scan', 'photo', 'meal', 'onboarding', 'workout', 'join', 'login'].includes(parseHash().name)) render({ keepScroll: true });
+}
+
+// Live updates from the rest of the league.
+let events = null;
+let missed = false;
+const busy = () => document.getElementById('sheets').children.length || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+function listen() {
+  if (events || !window.EventSource) return;
+  events = new EventSource('/api/events');
+  events.onmessage = () => {
+    if (!LIVE.includes(parseHash().name)) return;
+    if (busy() || document.hidden) missed = true;
+    else render({ keepScroll: true });
+  };
+  events.onerror = () => { if (events.readyState === 2) events = null; };
 }
 
 async function checkReminders() {
@@ -107,7 +134,7 @@ async function start() {
   try {
     state.me = await api('/api/me');
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (state.me.profile.onboarded && state.me.profile.timezone !== zone) state.me = await api('/api/profile', { method: 'PUT', body: { timezone: zone } });
+    if (state.me.member && state.me.profile.onboarded && state.me.profile.timezone !== zone) state.me = await api('/api/profile', { method: 'PUT', body: { timezone: zone } });
   } catch (err) {
     if (err.status !== 401) {
       view.replaceChildren(h('div', { class: 'card stack' }, h('p', null, err.message), h('button', { class: 'btn', onclick: () => location.reload() }, 'Try again')));
@@ -120,10 +147,13 @@ async function start() {
   // Coming back to the app from the home screen shows today's numbers, not yesterday's.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
-    if (!document.getElementById('sheets').children.length && ['home', 'water', 'weight', 'stats'].includes(parseHash().name)) render({ keepScroll: true });
+    if (!busy() && [...LIVE, 'water', 'weight', 'stats'].includes(parseHash().name)) { missed = false; render({ keepScroll: true }); }
     checkReminders();
   });
   setInterval(checkReminders, 60000);
+  setInterval(() => { if (missed && !busy() && !document.hidden && LIVE.includes(parseHash().name)) { missed = false; render({ keepScroll: true }); } }, 4000);
+  window.addEventListener('offline', () => toast("You're offline. Nothing can be saved until you reconnect.", { error: true }));
+  window.addEventListener('online', () => { toast('Back online'); refresh(); });
   if (!location.hash) history.replaceState(null, '', '#/home');
   render();
   checkReminders();

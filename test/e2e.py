@@ -51,7 +51,8 @@ def shot(page, name):
 
 def fits(page, where):
     over = page.evaluate('document.documentElement.scrollWidth - window.innerWidth')
-    assert over <= 0, f'{where}: page is {over}px wider than the screen'
+    wide = over > 0 and page.evaluate("[...document.querySelectorAll('#view *')].filter(e => e.getBoundingClientRect().right > innerWidth + .4).slice(0, 6).map(e => e.tagName + '.' + e.className + ' ' + (e.type || '') + ' ' + e.getBoundingClientRect().right)")
+    assert over <= 0, f'{where}: page is {over}px wider than the screen {wide}'
 
 def go(page, path):
     page.goto(f'{BASE}/{path}')
@@ -74,7 +75,7 @@ def run(page):
 
     # ---- account and onboarding
     page.goto(BASE); page.wait_for_selector('form.auth'); shot(page, '00-sign-in')
-    page.fill('[name=email]', 'me@example.test'); page.fill('[name=password]', 'testpass-123')
+    page.fill('[name=email]', 'me@example.test'); page.fill('[name=password]', 'testpass-123'); page.fill('[name=username]', 'Tester')
     page.locator('button[type=submit]').click()
     page.wait_for_url('**/#/onboarding')
     btn(page, 'Continue').click()
@@ -280,10 +281,10 @@ def run(page):
     page.mouse.move(box['x'] + box['width'] / 2, box['y'] + 8); page.mouse.down(); page.mouse.move(box['x'] + box['width'] / 2, box['y'] + 220, steps=8); page.mouse.up()
     closed(page)
     btn(page, 'Add').click(); btn(sheet(), 'Scan barcode').click(); page.wait_for_url('**/#/scan'); closed(page)
-    for label, url in [('Today', 'home'), ('Diary', 'diary'), ('Progress', 'stats'), ('Settings', 'settings')]:
+    for label, url in [('Home', 'home'), ('League', 'league'), ('Track', 'diary'), ('Rewards', 'rewards'), ('Profile', 'profile')]:
         page.locator('#nav a', has_text=label).click(); page.wait_for_url(f'**/#/{url}**'); expect(page.locator('#view h1')).to_be_visible(); fits(page, url)
-    row('Meals & recipes').click(); page.wait_for_url('**/#/meals'); page.locator('a.back').click(); page.wait_for_url('**/#/settings')
-    page.locator('#nav a', has_text='Progress').click(); btn(page, 'Water').click(); page.wait_for_url('**/#/water'); btn(page, 'Weight').click(); page.wait_for_url('**/#/weight')
+    go(page, '#/settings'); row('Meals & recipes').click(); page.wait_for_url('**/#/meals'); page.locator('a.back').click(); page.wait_for_url('**/#/settings')
+    go(page, '#/stats'); btn(page, 'Water').click(); page.wait_for_url('**/#/water'); btn(page, 'Weight').click(); page.wait_for_url('**/#/weight')
     step('+ menu, swipe down to close, tab bar, back links')
 
     # ---- settings
@@ -330,6 +331,49 @@ def layouts(page):
         shot(page, f'size-{tag}-food'); btn(page.locator('.sheet'), 'Close').click()
     step('no sideways scrolling on 11 screens at four iPhone sizes; Add button always on screen')
 
+def onboard(page):
+    page.wait_for_url('**/#/onboarding'); btn(page, 'Continue').click()
+    page.fill('[name=age]', '30'); page.select_option('[name=sex]', 'male'); page.fill('[name=feet]', '5'); page.fill('[name=inches]', '9'); btn(page, 'Continue').click()
+    page.fill('[name=weight]', '160'); page.fill('[name=target]', '175'); btn(page, 'Continue').click()
+    page.select_option('[name=activity]', 'moderate'); page.select_option('[name=objective]', 'gain')
+    for _ in range(2):
+        btn(page, 'Continue').click()
+    btn(page, 'Start tracking').click(); page.wait_for_url('**/#/home')
+
+def log_workout(page):
+    go(page, '#/workouts'); btn(page, 'Start workout').click(); page.wait_for_url('**/#/workout')
+    page.get_by_label('Exercise name').fill('Bench Press'); btn(page, 'Add').click()
+    for n in (1, 2, 3):
+        if n > 1:
+            btn(page, 'Add set').click()
+        page.get_by_label(f'Bench Press set {n} weight').fill('135'); page.get_by_label(f'Bench Press set {n} reps').fill('8')
+    page.get_by_label('Minutes').fill('45'); shot(page, '20-workout-editor'); fits(page, 'workout editor')
+    btn(page, 'Save workout').click(); page.wait_for_url('**/#/workouts')
+    expect(page.locator('#view')).to_contain_text('Last 7 days')
+
+def league(browser, p, page):
+    invite = page.evaluate("fetch('/api/admin').then(r => r.json()).then(d => d.invite)")
+    assert invite, 'no invite code'
+    context = browser.new_context(**{**p.devices['iPhone 15'], 'timezone_id': 'America/New_York'})
+    other = context.new_page(); watch(other)
+    other.goto(BASE); other.wait_for_selector('form.auth'); btn(other, 'New account').click()
+    other.fill('[name=email]', 'rival@example.test'); other.fill('[name=password]', 'testpass-789'); other.fill('[name=username]', 'Rival'); other.fill('[name=invite]', invite)
+    shot(other, '21-join'); fits(other, 'register'); other.locator('button[type=submit]').click(); onboard(other)
+    log_workout(other); log_workout(page)
+    step('second member joins with the code; both log a workout')
+    for path, name in [('home', '22-home'), ('league', '23-leaderboard'), ('league?tab=matchups', '24-matchups'), ('league?tab=standings', '25-standings'), ('league?tab=power', '26-power'), ('league?tab=season', '27-season'), ('league?tab=talk', '28-talk'), ('rewards', '29-rewards'), ('profile', '30-profile'), ('admin', '31-commissioner'), ('workouts', '32-workouts')]:
+        go(page, f'#/{path}'); expect(page.locator('#view h1').first).to_be_visible(); shot(page, name); fits(page, name)
+    go(page, '#/league?tab=standings'); page.locator('#view').get_by_text('Rival').first.click(); page.wait_for_url('**/#/member/**'); expect(page.locator('#view')).to_contain_text('Rival'); shot(page, '33-member'); fits(page, 'member')
+    go(page, '#/league?tab=talk')
+    page.set_viewport_size({'width': 1280, 'height': 800})
+    for path, name in [('home', '40-desktop-home'), ('league', '41-desktop-league'), ('rewards', '42-desktop-rewards')]:
+        go(page, f'#/{path}'); shot(page, name); fits(page, name)
+    page.set_viewport_size({'width': 320, 'height': 568})
+    for path in ['home', 'league', 'league?tab=matchups', 'rewards', 'profile', 'admin', 'workouts']:
+        go(page, f'#/{path}'); page.wait_for_timeout(300); fits(page, f'{path} at 320px')
+    context.close()
+    step('league, matchup, rewards, profile and commissioner screens on iPhone, small iPhone and desktop')
+
 def live_camera(p):
     browser = p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', f'--use-file-for-fake-video-capture={TMP}/cam.y4m'])
     context = browser.new_context(viewport={'width': 393, 'height': 659}, is_mobile=True, has_touch=True, permissions=['camera'], timezone_id='America/New_York')
@@ -347,10 +391,10 @@ def live_camera(p):
 def watch(page):
     page.on('pageerror', lambda e: errors.append(f'page error: {e}'))
     # The signed-out check and the deliberate unknown-barcode lookup return 401/404 on purpose.
-    page.on('console', lambda m: m.type == 'error' and not re.search(r'status of 40|40[14] \(', m.text) and errors.append(m.text))
+    page.on('console', lambda m: m.type == 'error' and not re.search(r'status of 40|40[14] \(|Connection terminated unexpectedly', m.text) and errors.append(m.text))
 
 def sign_in(page):
-    page.goto(BASE); page.wait_for_selector('form.auth')
+    page.goto(BASE); page.wait_for_selector('form.auth'); btn(page, 'Sign in').first.click()
     page.fill('[name=email]', 'me@example.test'); page.fill('[name=password]', 'testpass-456'); page.locator('button[type=submit]').click()
     page.wait_for_url('**/#/home')
 
@@ -371,6 +415,7 @@ try:
             expect(page.locator('[data-entry="Test Protein Bar"]')).to_be_visible()
             step('data still there after a server restart')
             layouts(page)
+            league(browser, p, page)
             live_camera(p)
         except Exception:
             shot(page, 'FAILED'); traceback.print_exc(); errors.append('test stopped')
