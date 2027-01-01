@@ -7,17 +7,18 @@ import { installScreen } from './install.js';
 import { loginView, joinView, onboardingView, settingsView } from './account.js';
 import { leagueView, matchupView, memberView, profileView, rewardsView, adminView } from './league.js';
 import { foodView, workoutsView, workoutView } from './train.js';
+import { photosView } from './progress.js';
 
 const ROUTES = {
   home: homeView, diary: foodView, track: foodView, workouts: workoutsView, workout: workoutView, join: joinView,
   league: leagueView, matchup: matchupView, member: memberView, profile: profileView, rewards: rewardsView, admin: adminView, add: addView, scan: scanView, photo: photoView, meals: mealsView, meal: mealEditView,
-  water: waterView, weight: weightView, stats: statsView, settings: settingsView, login: loginView, onboarding: onboardingView,
+  water: waterView, weight: weightView, stats: statsView, settings: settingsView, login: loginView, onboarding: onboardingView, photos: photosView,
 };
 // Which tab stays lit on each screen.
 const TAB = {
   home: 'home', water: 'home', weight: 'home', stats: 'home', league: 'league', matchup: 'league', member: 'league',
   diary: 'diary', track: 'diary', add: 'diary', scan: 'diary', photo: 'diary', workouts: 'diary', workout: 'diary', meals: 'diary', meal: 'diary',
-  rewards: 'profile', profile: 'profile', settings: 'profile', admin: 'profile',
+  rewards: 'profile', profile: 'profile', settings: 'profile', admin: 'profile', photos: 'profile',
 };
 // Screens that show shared numbers and redraw when the server says something changed.
 const LIVE = ['home', 'league', 'matchup', 'member', 'rewards', 'profile'];

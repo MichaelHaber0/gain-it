@@ -283,3 +283,67 @@ a.list.item{display:flex;background:var(--card)}
 }
 @keyframes draw{from{stroke-dashoffset:546.6}}
 @keyframes fill{from{width:0}}
+
+/* logging sets: tick, then two big boxes with − and + */
+.set-line{display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center}
+.set-line.labels{text-align:center}
+.card[data-exercise]{padding:14px 12px}
+.tick{width:40px;height:48px;border:0;border-radius:12px;background:var(--fill);font-weight:800;cursor:pointer}
+.tick[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+.num{display:grid;grid-template-columns:30px minmax(0,1fr) 30px;align-items:center;height:48px;border-radius:12px;background:var(--fill);overflow:hidden}
+.num button{height:48px;border:0;padding:0;background:none;color:var(--accent);font-size:22px;font-weight:600;cursor:pointer}
+.num button:active{background:var(--fill2)}
+.set-line .num input[type=number]{min-height:44px;padding:0;border:0;border-radius:8px;background:none;text-align:center;font-size:18px;font-weight:700}
+.set-line .num input:focus{background:var(--bg)}
+.set-line.done .num{background:color-mix(in srgb,var(--accent) 16%,var(--card))}
+/* choosing exercises */
+.sheet.tall{height:calc(100% - env(safe-area-inset-top) - 12px)}
+.sheet.tall .sheet-body{flex:1}
+.sheet.tall .sheet-body>.stack{min-height:100%}
+.sheet.tall .dock{margin-top:auto}
+.pick-top{position:sticky;top:0;z-index:2;background:#121826;padding-bottom:8px}
+.pick-top .chips{padding-bottom:2px}
+.sheet .list{flex:none}
+.item .check{width:28px;height:28px;border-radius:50%;border:2px solid var(--fill2);display:grid;place-items:center;color:transparent;font-weight:800;flex:none}
+.item.pick[aria-pressed=true] .check{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.item .btn.sm{flex:none}
+/* saved! */
+.celebrate{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px;pointer-events:none;background:rgba(0,0,0,.45)}
+.celebrate>div{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:200px;max-width:320px;padding:26px 28px;border-radius:28px;background:var(--card);text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.celebrate svg{width:88px;height:88px;fill:none;stroke:var(--accent);stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
+.celebrate circle{stroke-dasharray:145}.celebrate path{stroke-dasharray:32;stroke-width:4.5}
+.celebrate b{font-family:var(--display);font-size:26px}.celebrate span{color:var(--muted)}
+/* profile and progress */
+.hero.own{flex-direction:row;align-items:center;gap:14px;padding:16px;text-align:left}
+.hero.own .avatar.xl{width:72px;height:72px;font-size:30px}
+.hero .hero-text{align-self:stretch}.hero.own .hero-text{flex:1;min-width:0}
+.hero.own h1{font-size:28px;overflow-wrap:anywhere}
+.private{display:flex;align-items:center;gap:6px}.private svg{width:15px;height:15px;flex:none}
+.shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.shot{position:relative;display:block;padding:0;border:0;border-radius:14px;overflow:hidden;background:var(--fill);aspect-ratio:3/4;cursor:pointer}
+.shot img{width:100%;height:100%;object-fit:cover;display:block}
+.shot span{position:absolute;left:6px;bottom:6px;padding:2px 8px;border-radius:99px;background:rgba(0,0,0,.65);font-size:11px;font-weight:600}
+.photo-full{display:block;width:100%;max-height:55vh;object-fit:contain;border-radius:18px;background:var(--bg)}
+.versus{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.versus img{width:100%;aspect-ratio:3/4;object-fit:contain;border-radius:14px;background:var(--bg)}
+.versus select{font-size:16px!important;padding-left:8px}
+.best{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:0;border:0;border-top:.5px solid var(--line);background:none;text-align:left;cursor:pointer}
+.best .grow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.best b{white-space:nowrap}
+.best>svg{width:16px;height:16px;color:var(--muted);flex:none}
+@media (prefers-reduced-motion:no-preference){
+.tick[aria-pressed=true]{animation:pop .35s cubic-bezier(.2,.9,.3,1.8)}
+.num input.bump{animation:bump .25s ease}
+.item.pick[aria-pressed=true] .check{animation:pop .35s cubic-bezier(.2,.9,.3,1.8)}
+.enter{animation:rise .35s cubic-bezier(.2,.9,.3,1.3) backwards}
+.leave{animation:leave .2s ease forwards}
+.celebrate{animation:goodbye 1.9s ease forwards}
+.celebrate>div{animation:pop .45s cubic-bezier(.2,.9,.3,1.6)}
+.celebrate circle{animation:ring .5s .1s ease backwards}
+.celebrate path{animation:tick .35s .45s ease backwards}
+}
+@keyframes bump{50%{transform:scale(1.25)}}
+@keyframes leave{to{opacity:0;transform:translateX(-24px)}}
+@keyframes goodbye{0%,82%{opacity:1}100%{opacity:0}}
+@keyframes ring{from{stroke-dashoffset:145}}
+@keyframes tick{from{stroke-dashoffset:32}}

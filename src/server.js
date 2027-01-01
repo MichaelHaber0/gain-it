@@ -12,6 +12,7 @@ import * as foods from './foods.js';
 import { aiConfig, checkKey, describe, recognize } from './ai.js';
 import { createLeague, LEAGUE_SCHEMA } from './league.js';
 import { workoutRoutes, WORKOUT_SCHEMA } from './workouts.js';
+import { progressRoutes, exportMeasures, writeExport, PROGRESS_SCHEMA } from './progress.js';
 import { verifyGoogle } from './google.js';
 import { DEFAULT_REMINDERS, dueReminders, setupPush, sendPush, startScheduler } from './reminders.js';
 
@@ -280,7 +281,7 @@ async function readBody(req, limit) {
 
 export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'storage', 'gainit.db'), certificate: issued } = {}) {
   const db = openDb(dbFile);
-  db.exec(WORKOUT_SCHEMA + LEAGUE_SCHEMA);
+  db.exec(WORKOUT_SCHEMA + LEAGUE_SCHEMA + PROGRESS_SCHEMA);
   const vapidKey = setupPush(db);
   const league = createLeague(db, { readProfile: (d, id) => readProfile(d, id) });
   const googleClientId = () => process.env.GOOGLE_CLIENT_ID || league.meta('google_client_id') || '';
@@ -663,7 +664,7 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
 
   // ----- stats, export, reminders -----
   route('GET', '/api/stats', ({ user, query }) => stats(db, user.id, isoDate(query.get('from'), 'Start date'), isoDate(query.get('to'), 'End date')));
-  route('GET', '/api/export', ({ user, query, res }) => {
+  route('GET', '/api/export', async ({ user, query, res }) => {
     const entries = db.prepare('SELECT * FROM entries WHERE user_id=? ORDER BY date, id').all(user.id).map(entryOut);
     const water = db.prepare('SELECT date, ml FROM water WHERE user_id=? ORDER BY date, id').all(user.id).map((r) => ({ ...r }));
     const weights = db.prepare('SELECT date, kg FROM weights WHERE user_id=? ORDER BY date').all(user.id).map((r) => ({ ...r }));
@@ -675,12 +676,16 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
       return { raw: csv(table) };
     }
     res.setHeader('Content-Disposition', 'attachment; filename="gain-it-export.json"');
-    return {
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    await writeExport(res, db, user.id, {
       exported_at: new Date().toISOString(), email: user.email, profile: readProfile(db, user.id), entries, water, weights,
       workouts: db.prepare('SELECT date, name, minutes, exercises FROM workouts WHERE user_id=? ORDER BY date, id').all(user.id).map((w) => ({ ...w, exercises: JSON.parse(w.exercises) })),
       custom_foods: db.prepare('SELECT * FROM foods WHERE owner=?').all(user.id).map((f) => foods.foodOut(f)),
       meals_and_recipes: db.prepare('SELECT * FROM recipes WHERE user_id=?').all(user.id).map((r) => recipeOut(db, r)),
-    };
+      measurements_cm: exportMeasures(db, user.id),
+    });
+    return STREAM;
   });
   route('POST', '/api/push/subscribe', ({ user, body }) => {
     const endpoint = str(body.subscription?.endpoint, 'Subscription', 1000);
@@ -701,6 +706,7 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
   });
 
   workoutRoutes(route, db, league.today);
+  progressRoutes(route, db, league.today);
   league.routes(route);
 
   // Google sends the person back here with a signed token (redirect mode works inside iPhone web apps).
@@ -784,14 +790,15 @@ export function createApp({ dbFile = process.env.DB_FILE || path.join(root, 'sto
         broadcast();
       }
       res.setHeader('Cache-Control', 'no-store');
-      if (out && typeof out.raw === 'string') return res.end(out.raw);
+      if (out && (typeof out.raw === 'string' || out.raw instanceof Uint8Array)) return res.end(out.raw);
       res.setHeader('Content-Type', 'application/json');
       return res.end(JSON.stringify(out));
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 500;
       if (status === 500) console.error(err);
       if (res.headersSent) return res.end();
-      res.writeHead(status, { 'Content-Type': 'application/json' });
+      // After an oversized upload the rest of it is never read, so the connection cannot be used again.
+      res.writeHead(status, { 'Content-Type': 'application/json', ...(status === 413 ? { Connection: 'close' } : {}) });
       return res.end(JSON.stringify({ error: status === 500 ? 'Something went wrong on the server.' : err.message, code: err.code, ...err.extra }));
     }
   }

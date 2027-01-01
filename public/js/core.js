@@ -245,9 +245,10 @@ const axis = (min, max, y) => [max, (max + min) / 2, min].map((v) => [
   h('svg:text', { x: PAD.l - 5, y: y(v) + 3, 'text-anchor': 'end' }, fmt(v, max - min < 10 ? 1 : 0)),
 ]);
 
-export function barChart(labels, values, { goal, label = 'chart' } = {}) {
+export function barChart(labels, values, { goal, label = 'chart', whole = false } = {}) {
   if (!values.some((v) => v > 0)) return empty('No data in this range yet.');
-  const max = Math.max(goal || 0, ...values) * 1.08;
+  // Counts (like days) get whole numbers on the side.
+  const max = whole ? Math.ceil(Math.max(goal || 0, ...values) / 2) * 2 : Math.max(goal || 0, ...values) * 1.08;
   const y = (v) => PAD.t + (1 - v / max) * (H - PAD.t - PAD.b);
   const step = (W - PAD.l - PAD.r) / values.length;
   const every = Math.ceil(values.length / 7);
@@ -259,8 +260,8 @@ export function barChart(labels, values, { goal, label = 'chart' } = {}) {
 }
 
 // points: [{date, value}] placed by real date spacing.
-export function lineChart(points, { target, label = 'chart' } = {}) {
-  if (!points.length) return empty('No weigh-ins in this range yet.');
+export function lineChart(points, { target, label = 'chart', none = 'No weigh-ins in this range yet.' } = {}) {
+  if (!points.length) return empty(none);
   const all = [...points.map((p) => p.value), ...(target ? [target] : [])];
   let min = Math.min(...all);
   let max = Math.max(...all);

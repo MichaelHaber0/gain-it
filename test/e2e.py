@@ -33,6 +33,9 @@ ean13_image('4006381333931', f'{TMP}/bar.png')
 ean13_image('7622210449283', f'{TMP}/unknown.png')
 subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-loop', '1', '-i', f'{TMP}/bar.png', '-t', '2', '-r', '10', '-pix_fmt', 'yuv420p', f'{TMP}/cam.y4m'], check=True)
 Image.new('RGB', (900, 700), (180, 120, 60)).save(f'{TMP}/meal.jpg')
+for name, shade in [('body', (60, 90, 140)), ('body2', (130, 80, 50))]:
+    im = Image.new('RGB', (900, 1200), shade); dr = ImageDraw.Draw(im)
+    dr.ellipse([360, 130, 540, 330], fill=(232, 200, 170)); dr.rounded_rectangle([290, 350, 610, 1050], radius=90, fill=(232, 200, 170)); im.save(f'{TMP}/{name}.jpg')
 
 def start_server():
     env = {**os.environ, 'DB_FILE': f'{TMP}/app.db', 'PORT': str(PORT)}
@@ -301,6 +304,74 @@ def run(page):
     go(page, '#/stats'); btn(page, 'Water').click(); page.wait_for_url('**/#/water'); btn(page, 'Weight').click(); page.wait_for_url('**/#/weight')
     step('three tabs, profile and rewards, back links')
 
+    # ---- workouts: the full list, weights, cardio, your own exercise, ticks, saved on the phone
+    go(page, '#/workouts'); shot(page, '14-workouts'); fits(page, 'workouts')
+    btn(page, 'Start workout').click(); page.wait_for_url('**/#/workout')
+    btn(page, 'Add exercise').click()
+    assert int(re.search(r'\d+', sheet().get_by_label('Search exercises').get_attribute('placeholder')).group()) > 250
+    expect(btn(sheet(), 'Tap exercises to add')).to_be_disabled()
+    sheet().get_by_label('Search exercises').fill('squat'); sheet().locator('[data-pick="Back squat"]').click()
+    sheet().locator('.chip', has_text='Cardio').click(); sheet().locator('[data-pick="Running"]').click()
+    sheet().get_by_label('Search exercises').fill('Yoke walk'); btn(sheet(), 'Weights').click()
+    expect(sheet().locator('[data-pick="Yoke walk"]')).to_have_attribute('aria-pressed', 'true')
+    shot(page, '15-picker'); fits(page, 'exercise picker')
+    btn(sheet(), 'Add 3 exercises').click(); closed(page)
+    expect(page.locator('[data-exercise]')).to_have_count(3)
+    field = lambda name: page.get_by_label(name, exact=True)
+    field('Back squat set 1 weight').fill('135'); btn(page, 'Back squat, set 1: more weight').click()
+    expect(field('Back squat set 1 weight')).to_have_value('140')
+    btn(page, 'Back squat, set 1: more reps').click(); expect(field('Back squat set 1 reps')).to_have_value('8')
+    btn(page, 'Back squat set 1 done').click(); expect(btn(page, 'Back squat set 1 done')).to_have_attribute('aria-pressed', 'true')
+    page.locator('[data-exercise="Back squat"]').get_by_role('button', name='Add set').click()
+    expect(field('Back squat set 2 weight')).to_have_value('140')
+    field('Running set 1 minutes').fill('30'); field('Running set 1 distance').fill('3.1')
+    btn(page, 'Yoke walk set 1 done').click(); expect(btn(page, 'Yoke walk set 1 done')).to_have_attribute('aria-pressed', 'false')
+    btn(page, 'Remove Yoke walk').click(); expect(page.locator('[data-exercise]')).to_have_count(2)
+    shot(page, '16-editor'); fits(page, 'editor with sets')
+    size = page.viewport_size
+    page.set_viewport_size({'width': 320, 'height': 568}); page.wait_for_timeout(300); fits(page, 'editor at 320px'); shot(page, 'size-zoomed-editor')
+    page.set_viewport_size(size)
+    page.reload(); expect(page.locator('[data-exercise]')).to_have_count(2); expect(field('Back squat set 2 weight')).to_have_value('140')
+    btn(page, 'Save workout').click(); page.wait_for_url('**/#/workouts')
+    expect(page.locator('.celebrate')).to_contain_text('Workout saved'); shot(page, '17-saved')
+    page.locator('#view .item', has_text='Workout').first.click()
+    expect(sheet()).to_contain_text('140 × 8'); expect(sheet()).to_contain_text('30 min, 3.1 mi')
+    btn(sheet(), 'Do again').click(); page.wait_for_url('**/#/workout'); expect(field('Back squat set 1 weight')).to_have_value('140')
+    btn(page, 'Discard').click(); page.locator('[data-confirm]').click(); page.wait_for_url('**/#/workouts')
+    btn(page, 'Push workout').click(); page.wait_for_url('**/#/workout'); expect(page.locator('[data-exercise]')).to_have_count(5)
+    btn(page, 'Discard').click(); page.locator('[data-confirm]').click(); page.wait_for_url('**/#/workouts')
+    step('workouts: full exercise list, weights, cardio, own exercise, ticks, kept after reload, save, do again, templates')
+
+    # ---- progress on Profile: private photos, weight, bests, measurements
+    go(page, '#/profile')
+    card = lambda name: page.locator(f'#view [data-card="{name}"]')
+    for name in ['photos', 'weight', 'training', 'bests', 'body', 'food']:
+        expect(card(name)).to_be_visible()
+    expect(card('bests')).to_contain_text('140 lb')
+    shows = "(q) => { const all = [...document.querySelectorAll(q)]; return all.length > 0 && all.every((i) => i.naturalWidth > 0); }"
+    card('photos').get_by_label('Add photo').set_input_files(f'{TMP}/body.jpg')
+    page.wait_for_function(shows, arg='.sheet img.photo-full'); shot(page, '18-new-photo'); fits(page, 'new photo')
+    btn(sheet(), 'Save photo').click(); closed(page); toast(page, 'Photo saved')
+    expect(card('photos').locator('.shot')).to_have_count(1)
+    go(page, '#/photos'); page.get_by_label('Add photo').set_input_files(f'{TMP}/body2.jpg')
+    btn(sheet(), 'Side').click(); btn(sheet(), 'Save photo').click(); closed(page)
+    expect(page.locator('#view .shot')).to_have_count(2); page.wait_for_function(shows, arg='#view .shot img')
+    shot(page, '19-photos'); fits(page, 'photos')
+    btn(page, 'Side').click(); expect(page.locator('#view .shot')).to_have_count(1); btn(page, 'All').click()
+    btn(page, 'Compare before and after').click(); page.wait_for_function(shows, arg='.versus img'); shot(page, '19-compare'); fits(page, 'compare'); close()
+    page.locator('#view .shot').first.click(); page.wait_for_function(shows, arg='.sheet img.photo-full')
+    btn(sheet(), 'Delete photo').click(); page.locator('[data-confirm]').click(); closed(page); expect(page.locator('#view .shot')).to_have_count(1)
+    go(page, '#/profile')
+    btn(card('body'), 'Add measurements').click(); sheet().get_by_label('Waist (in)').fill('32'); btn(sheet(), 'Save measurements').click(); closed(page); toast(page, 'Measurements saved')
+    expect(card('body')).to_contain_text('32 in')
+    card('body').locator('.best', has_text='Waist').click(); expect(sheet()).to_contain_text('32 in'); close()
+    btn(card('weight'), 'Log weight').click(); expect(sheet().get_by_label('Weight', exact=True)).to_be_visible(); close()
+    card('bests').locator('.best', has_text='Back squat').click(); expect(sheet().locator('svg.chart')).to_be_visible(); close()
+    page.wait_for_function(shows, arg='#view [data-card="photos"] img')
+    shot(page, '19-profile-progress'); fits(page, 'profile with progress')
+    page.screenshot(path=f'{SHOTS}/19-profile-full.png', full_page=True, scale='css')
+    step('profile progress: photos (add, filter, compare, delete), measurements, weight and bests')
+
     # ---- settings
     go(page, '#/settings'); shot(page, '13-settings'); fits(page, 'settings')
     row('My details').click(); sheet().locator('[name=activity]').select_option('very'); btn(sheet(), 'Save profile').click(); closed(page); toast(page, 'Profile saved')
@@ -336,14 +407,14 @@ def run(page):
 def layouts(page):
     for w, hgt, tag in [(320, 568, 'zoomed'), (375, 667, 'se'), (393, 659, 'iphone15'), (430, 932, 'promax')]:
         page.set_viewport_size({'width': w, 'height': hgt})
-        for path in ['home', 'diary', 'add', 'scan', 'photo', 'meals', 'meal/new', 'water', 'weight', 'stats', 'settings']:
+        for path in ['home', 'diary', 'add', 'scan', 'photo', 'meals', 'meal/new', 'water', 'weight', 'stats', 'settings', 'profile', 'photos', 'workouts', 'workout']:
             go(page, f'#/{path}'); page.wait_for_timeout(350); fits(page, f'{path} at {w}px')
             if path in ('home', 'diary'):
                 shot(page, f'size-{tag}-{path}')
         go(page, '#/add'); page.locator('[data-food="Banana"]').first.click()
         expect(btn(page.locator('.sheet'), re.compile('^Add to '))).to_be_in_viewport(); fits(page, f'food sheet at {w}px')
         shot(page, f'size-{tag}-food'); btn(page.locator('.sheet'), 'Close').click()
-    step('no sideways scrolling on 11 screens at four iPhone sizes; Add button always on screen')
+    step('no sideways scrolling on 15 screens at four iPhone sizes; Add button always on screen')
 
 def onboard(page):
     page.wait_for_url('**/#/onboarding'); btn(page, 'Continue').click()
@@ -356,12 +427,15 @@ def onboard(page):
 
 def log_workout(page):
     go(page, '#/workouts'); btn(page, 'Start workout').click(); page.wait_for_url('**/#/workout')
-    page.get_by_label('Exercise name').fill('Bench Press'); btn(page, 'Add').click()
+    btn(page, 'Add exercise').click()
+    sheet = page.locator('.sheet').last
+    sheet.get_by_label('Search exercises').fill('bench press'); sheet.locator('[data-pick="Bench press"]').click()
+    btn(sheet, 'Add 1 exercise').click(); closed(page)
     for n in (1, 2, 3):
         if n > 1:
             btn(page, 'Add set').click()
-        page.get_by_label(f'Bench Press set {n} weight').fill('135'); page.get_by_label(f'Bench Press set {n} reps').fill('8')
-    page.get_by_label('Minutes').fill('45'); shot(page, '20-workout-editor'); fits(page, 'workout editor')
+        page.get_by_label(f'Bench press set {n} weight', exact=True).fill('135'); page.get_by_label(f'Bench press set {n} reps', exact=True).fill('8')
+    page.get_by_label('Minutes', exact=True).fill('45'); shot(page, '20-workout-editor'); fits(page, 'workout editor')
     btn(page, 'Save workout').click(); page.wait_for_url('**/#/workouts')
     expect(page.locator('#view')).to_contain_text('Last 7 days')
     for n in ('7 days', '1 day'):
@@ -387,7 +461,7 @@ def league(browser, p, page):
     for path, name in [('home', '40-desktop-home'), ('league', '41-desktop-league'), ('rewards', '42-desktop-rewards')]:
         go(page, f'#/{path}'); shot(page, name); fits(page, name)
     page.set_viewport_size({'width': 320, 'height': 568})
-    for path in ['home', 'league', 'league?tab=matchups', 'rewards', 'profile', 'admin', 'workouts']:
+    for path in ['home', 'league', 'league?tab=matchups', 'rewards', 'profile', 'admin', 'workouts', 'photos']:
         go(page, f'#/{path}'); page.wait_for_timeout(300); fits(page, f'{path} at 320px')
     context.close()
     step('league, matchup, rewards, profile and commissioner screens on iPhone, small iPhone and desktop')

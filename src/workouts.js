@@ -1,12 +1,6 @@
 // Workouts, saved routines and personal records. Weights are stored in kilograms.
 import { tx } from './db.js';
-import { HttpError, num, str, isoDate, round } from './util.js';
-
-export const EXERCISES = ['Bench press', 'Incline bench press', 'Dumbbell bench press', 'Incline dumbbell press', 'Push-up', 'Chest fly', 'Cable fly', 'Dip', 'Overhead press', 'Dumbbell shoulder press', 'Lateral raise', 'Rear delt fly', 'Face pull', 'Shrug',
-  'Deadlift', 'Romanian deadlift', 'Barbell row', 'Dumbbell row', 'Seated cable row', 'Lat pulldown', 'Pull-up', 'Chin-up', 'T-bar row', 'Back extension',
-  'Barbell curl', 'Dumbbell curl', 'Hammer curl', 'Preacher curl', 'Triceps pushdown', 'Skull crusher', 'Overhead triceps extension', 'Close-grip bench press',
-  'Back squat', 'Front squat', 'Leg press', 'Hack squat', 'Lunge', 'Bulgarian split squat', 'Leg extension', 'Leg curl', 'Hip thrust', 'Calf raise',
-  'Plank', 'Crunch', 'Hanging leg raise', 'Cable crunch', 'Running', 'Walking', 'Cycling', 'Rowing machine', 'Elliptical', 'Swimming', 'Basketball', 'Stair climber'];
+import { HttpError, num, str, oneOf, isoDate, round } from './util.js';
 
 export const WORKOUT_SCHEMA = `
 CREATE TABLE IF NOT EXISTS workouts(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, date TEXT NOT NULL, name TEXT NOT NULL, minutes REAL NOT NULL, exercises TEXT NOT NULL, sets INTEGER NOT NULL, volume REAL NOT NULL, client_id TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, client_id));
@@ -15,17 +9,31 @@ CREATE TABLE IF NOT EXISTS routines(id INTEGER PRIMARY KEY, user_id INTEGER NOT 
 CREATE TABLE IF NOT EXISTS prs(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, workout_id INTEGER NOT NULL REFERENCES workouts(id) ON DELETE CASCADE, exercise TEXT NOT NULL, value REAL NOT NULL, date TEXT NOT NULL);
 `;
 
-function parseExercises(list) {
+// A routine is a plan, so its sets may still be blank.
+function parseExercises(list, { blanks = false } = {}) {
   if (!Array.isArray(list) || list.length > 40) throw new HttpError(400, 'Add up to 40 exercises.');
   return list.map((e) => {
     const name = str(e.name, 'Exercise', 60);
     if (!Array.isArray(e.sets) || !e.sets.length || e.sets.length > 20) throw new HttpError(400, `${name} needs 1 to 20 sets.`);
-    return { name, sets: e.sets.map((s) => ({ reps: Math.round(num(s.reps, `${name} reps`, 1, 300)), kg: round(num(s.kg || 0, `${name} weight`, 0, 700), 2) })) };
+    return {
+      name,
+      // Which boxes the app shows for it: weights, bodyweight, time or cardio.
+      ...(e.kind ? { kind: oneOf(e.kind, 'Exercise type', ['w', 'b', 't', 'c']) } : {}),
+      // A set is weight and reps, or a length of time (holds and cardio), optionally with a distance in metres.
+      sets: e.sets.map((s) => {
+        const reps = Math.round(num(s.reps || 0, `${name} reps`, 0, 300));
+        const kg = round(num(s.kg || 0, `${name} weight`, 0, 700), 2);
+        const sec = Math.round(num(s.sec || 0, `${name} time`, 0, 36000));
+        const m = Math.round(num(s.m || 0, `${name} distance`, 0, 500000));
+        if (!blanks && !reps && !sec && !m) throw new HttpError(400, `${name} needs reps or a time.`);
+        return { reps, kg, ...(sec ? { sec } : {}), ...(m ? { m } : {}) };
+      }),
+    };
   });
 }
 
 // Estimated one-rep max (Epley); bodyweight moves compare reps.
-const strength = (s) => (s.kg > 0 ? s.kg * (1 + Math.min(s.reps, 12) / 30) : 0);
+const strength = (s) => (s.kg > 0 && s.reps > 0 ? s.kg * (1 + Math.min(s.reps, 12) / 30) : 0);
 export function records(exercises) {
   const out = new Map();
   for (const e of exercises) for (const s of e.sets) {
@@ -45,7 +53,9 @@ export function workoutRoutes(route, db, today) {
   };
   const read = (body) => {
     const exercises = parseExercises(body.exercises || []);
-    const minutes = num(body.minutes || 0, 'Duration (minutes)', 0, 360);
+    // Timed sets count towards the length of the workout, so a logged run does not need the time typed twice.
+    const timed = Math.floor(exercises.flatMap((e) => e.sets).reduce((s, x) => s + (x.sec || 0), 0) / 60);
+    const minutes = Math.max(num(body.minutes || 0, 'Duration (minutes)', 0, 360), Math.min(360, timed));
     // One number for the whole day instead of set by set.
     const lifted = !exercises.length && body.lifted_kg ? num(body.lifted_kg, 'Total lifted', 1, 200000) : 0;
     if (!exercises.length && minutes < 1 && !lifted) throw new HttpError(400, 'Add an exercise or a duration.');
@@ -70,7 +80,6 @@ export function workoutRoutes(route, db, today) {
     workouts: db.prepare('SELECT * FROM workouts WHERE user_id=? ORDER BY date DESC, id DESC LIMIT 200').all(user.id).map(out),
     routines: db.prepare('SELECT * FROM routines WHERE user_id=? ORDER BY name').all(user.id).map((r) => ({ id: r.id, name: r.name, exercises: JSON.parse(r.exercises) })),
     records: db.prepare('SELECT exercise, MAX(value) value, COUNT(*) times FROM prs WHERE user_id=? GROUP BY exercise ORDER BY exercise').all(user.id).map((r) => ({ ...r })),
-    exercises: EXERCISES,
   }));
   route('GET', '/api/workouts/:id', ({ user, params }) => out(own(user.id, params.id)));
   route('POST', '/api/workouts', ({ user, body }) => {
@@ -101,7 +110,7 @@ export function workoutRoutes(route, db, today) {
     return { ok: true };
   });
   route('POST', '/api/routines', ({ user, body }) => {
-    const id = Number(db.prepare('INSERT INTO routines(user_id,name,exercises) VALUES(?,?,?)').run(user.id, str(body.name, 'Routine name', 80), JSON.stringify(parseExercises(body.exercises))).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO routines(user_id,name,exercises) VALUES(?,?,?)').run(user.id, str(body.name, 'Routine name', 80), JSON.stringify(parseExercises(body.exercises, { blanks: true }))).lastInsertRowid);
     return { id };
   });
   route('DELETE', '/api/routines/:id', ({ user, params }) => {
@@ -113,7 +122,8 @@ export function workoutRoutes(route, db, today) {
     for (const w of db.prepare('SELECT date, exercises FROM workouts WHERE user_id=? ORDER BY date, id').all(user.id)) {
       const sets = JSON.parse(w.exercises).filter((e) => e.name === params.name).flatMap((e) => e.sets);
       if (!sets.length) continue;
-      points.push({ date: w.date, best: round(Math.max(...sets.map(strength))), top: Math.max(...sets.map((s) => s.kg)), reps: sets.reduce((s, x) => s + x.reps, 0), sets: sets.length });
+      const total = (key) => sets.reduce((s, x) => s + (x[key] || 0), 0);
+      points.push({ date: w.date, best: round(Math.max(...sets.map(strength))), top: Math.max(...sets.map((s) => s.kg)), reps: total('reps'), sec: total('sec'), m: total('m'), sets: sets.length });
     }
     return { name: params.name, points };
   });
