@@ -1,6 +1,7 @@
 // League screens: scoreboard, matchups, standings, member profiles, rewards and the commissioner desk.
 import { h, api, state, sheet, closeSheets, toast, act, submitForm, field, numberInput, select, segmented, icon, empty, header, backLink, bar, lineChart, fmt, shortDate, today, confirmSheet } from './core.js';
 import { refresh } from './app.js';
+import { preferenceLists, credits } from './account.js';
 
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const pts = (n) => fmt(n ?? 0, 1);
@@ -192,43 +193,78 @@ function badgeSheet(b) {
 
 const xpBar = (level) => h('div', { class: 'stack tight' }, h('div', { class: 'row between' }, h('b', { class: 'level' }, `Level ${level.level}`), h('span', { class: 'muted small' }, `${fmt(level.into)} / ${fmt(level.need)} XP`)), bar(level.into, level.need));
 
-function memberPage(p, own) {
+const stat = (label, value) => h('div', { class: 'stat' }, h('b', null, value), h('span', null, label));
+const statCard = (p) => h('section', { class: 'card grid4 center' }, stat('Record', record(p.record)), stat('Points', pts(p.record?.pf)), stat('Streak', `${p.stats.currentStreak}d`), stat('Records', p.stats.prs === null ? '–' : String(p.stats.prs)));
+
+function hero(p, own) {
   const picker = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => picker.files[0] && act(null, () => pickPicture(picker.files[0])) });
-  const sum = (k) => (p.days.some((d) => d[k] !== undefined) ? fmt(p.days.reduce((s, d) => s + (d[k] || 0), 0)) : 'Private');
-  const stat = (label, value) => h('div', { class: 'stat' }, h('b', null, value), h('span', null, label));
+  return h('section', { class: `hero bg-${p.cosmetics.background || 'plain'}` },
+    own ? h('button', { class: 'plain-btn', 'aria-label': 'Change profile picture', onclick: () => picker.click() }, avatar(p, 'xl')) : avatar(p, 'xl'),
+    picker,
+    h('h1', null, uname(p)),
+    h('p', { class: 'muted' }, `${title(p)}, division ${p.division}`),
+    xpBar(p.xp));
+}
+
+// What other members can see. Only totals are ever shared.
+function privacyList(p) {
   const toggle = (key, label) => {
     const box = h('input', { type: 'checkbox', checked: p.privacy[key], onchange: () => act(null, () => post('/api/me/member', { privacy: { ...p.privacy, [key]: (p.privacy[key] = box.checked) } }, 'PUT')) });
     return h('label', { class: 'item' }, h('span', { class: 'grow name' }, label), box);
   };
+  return [h('div', { class: 'list' }, toggle('nutrition', 'Calorie and macro totals'), toggle('workouts', 'Sets and volume')), h('p', { class: 'muted small' }, 'Your food diary and individual entries are never shown to anyone.')];
+}
+
+function memberPage(p, own) {
+  const sum = (k) => (p.days.some((d) => d[k] !== undefined) ? fmt(p.days.reduce((s, d) => s + (d[k] || 0), 0)) : 'Private');
   return [
-    h('section', { class: `hero bg-${p.cosmetics.background || 'plain'}` },
-      own ? h('button', { class: 'plain-btn', 'aria-label': 'Change profile picture', onclick: () => picker.click() }, avatar(p, 'xl')) : avatar(p, 'xl'),
-      picker,
-      h('h1', null, uname(p)),
-      h('p', { class: 'muted' }, `${title(p)}, division ${p.division}`),
-      xpBar(p.xp)),
-    h('section', { class: 'card grid4 center' }, stat('Record', record(p.record)), stat('Points', pts(p.record?.pf)), stat('Streak', `${p.stats.currentStreak}d`), stat('Records', p.stats.prs === null ? '–' : String(p.stats.prs))),
+    hero(p, own),
+    statCard(p),
     h('section', { class: 'card stack' }, h('h3', null, `${p.label} summary`),
       h('div', { class: 'grid4 center' }, stat('Calories', sum('kcal')), stat('Protein g', sum('protein')), stat('Sets', sum('sets')), stat('Points', pts(p.total))),
       h('p', { class: 'muted small' }, `${count(p.days.filter((d) => d.logged).length, 'day')} logged, ${count(p.trained, 'training day')}. ${p.stats.workouts === null ? '' : `${count(p.stats.workouts, 'workout')} all time.`}`)),
     own && h('a', { class: 'list item', href: '#/rewards' }, h('span', { class: 'grow name' }, 'Trophies and badges'), icon('right')),
     p.badges.length > 0 && [h('h2', null, 'Badges'), h('div', { class: 'medals' }, p.badges.slice(0, 12).map(badgeChip))],
     p.history.length > 0 && [h('h2', null, 'Matchup history'), h('div', { class: 'list' }, p.history.map((x) => h('div', { class: 'item' }, h('span', { class: `result ${x.result}` }, x.result), h('span', { class: 'grow name' }, x.opponent), h('span', { class: 'value' }, `${pts(x.mine)} to ${pts(x.theirs)}`))))],
-    own && [h('h2', null, 'What friends can see'), h('div', { class: 'list' }, toggle('nutrition', 'Calorie and macro totals'), toggle('workouts', 'Sets and volume')), h('p', { class: 'muted small' }, 'Your food diary and individual entries are never shown to anyone.')],
+    own && [h('h2', null, 'What friends can see'), privacyList(p)],
   ];
 }
 
 export async function memberView({ param }) {
   const p = await api(`/api/league/members/${param}`);
-  return h('div', { class: 'stack' }, backLink('#/league?tab=standings', 'League'), memberPage(p, p.id === state.me.member.id));
+  const own = p.id === state.me.member.id;
+  return h('div', { class: 'stack' }, own ? backLink('#/profile', 'Profile') : backLink('#/league?tab=standings', 'League'), memberPage(p, own));
 }
 
+// One screen with everything about you.
 export async function profileView() {
   state.me = await api('/api/me');
-  const p = await api(`/api/league/members/${state.me.member.id}`);
-  const link = (href, ic, label) => h('a', { class: 'item', href }, h('span', { class: 'tile' }, icon(ic)), h('span', { class: 'grow name' }, label), icon('right'));
-  return h('div', { class: 'stack' }, memberPage(p, true),
-    h('div', { class: 'list' }, link('#/settings', 'gear', 'Settings'), state.me.member.role === 'commissioner' && link('#/admin', 'shield', 'Commissioner')));
+  const me = state.me.member;
+  const boss = me.role === 'commissioner';
+  const [p, admin] = await Promise.all([api(`/api/league/members/${me.id}`), boss ? api('/api/admin') : null]);
+  const inside = (ic, label) => [h('span', { class: 'tile' }, icon(ic)), h('span', { class: 'grow name' }, label), icon('right')];
+  const link = (href, ic, label) => h('a', { class: 'item', href }, inside(ic, label));
+  const row = (ic, label, onclick) => h('button', { class: 'item', onclick }, inside(ic, label));
+  const invite = () => {
+    const text = `Join my fitness league: ${location.origin}  Code: ${admin.invite}`;
+    if (navigator.share) navigator.share({ text }).catch(() => {});
+    else act(null, async () => { await navigator.clipboard.writeText(text); toast('Invite copied'); });
+  };
+  return h('div', { class: 'stack' },
+    hero(p, true),
+    statCard(p),
+    h('div', { class: 'list' },
+      link(`#/member/${p.id}`, 'stats', 'My week and history'),
+      link('#/rewards', 'trophy', 'Trophies and badges'),
+      link('#/stats', 'scale', 'Weight and trends'),
+      link('#/workouts', 'dumbbell', 'Workouts'),
+      link('#/meals', 'meals', 'Saved meals')),
+    h('div', { class: 'list' },
+      boss && row('plus', 'Invite friends', invite),
+      boss && link('#/admin', 'shield', 'Commissioner'),
+      row('lock', 'What friends can see', () => sheet('What friends can see', h('div', { class: 'stack' }, privacyList(p))))),
+    preferenceLists(),
+    credits());
 }
 
 // ---------- rewards ----------

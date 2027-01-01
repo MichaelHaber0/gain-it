@@ -102,8 +102,7 @@ export async function homeView() {
 
   return h('div', { class: 'stack' },
     h('div', { class: 'head' },
-      h('div', null, h('h1', null, 'Today'), h('p', { class: 'muted small' }, parseDay(today()).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))),
-      h('a', { class: 'icon-btn', 'aria-label': 'Profile and settings', href: '#/profile' }, icon('user'))),
+      h('div', null, h('h1', null, 'Today'), h('p', { class: 'muted small' }, parseDay(today()).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })))),
     calories,
     aiAddBar(),
     h('div', { class: 'grid3' },

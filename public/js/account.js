@@ -350,18 +350,16 @@ export function aiSheet(onChange) {
     }) }, 'Remove key')));
 }
 
-export async function settingsView() {
-  state.me = await api('/api/me');
+const listContent = (ic, title, value) => [h('span', { class: 'tile' }, icon(ic)), h('span', { class: 'grow name' }, title), h('span', { class: 'value' }, value || ''), icon('right')];
+
+// Every setting, shown on both the Profile and Settings screens.
+export function preferenceLists() {
   const p = state.me.profile;
   const on = ['water', 'meals', 'weight', 'goals'].filter((k) => p.reminders[k]?.on).length;
-  const content = (ic, title, value) => [h('span', { class: 'tile' }, icon(ic)), h('span', { class: 'grow name' }, title), h('span', { class: 'value' }, value || ''), icon('right')];
-  const row = (ic, title, value, onclick) => h('button', { class: 'item', onclick }, content(ic, title, value));
-
-  return h('div', { class: 'stack' },
-    header('Settings', '#/profile'),
-    h('div', { class: 'list' }, h('a', { class: 'item', href: '#/meals' }, content('meals', 'Meals & recipes')), h('a', { class: 'item', href: '#/stats' }, content('stats', 'Nutrition, weight & water trends'))),
+  const row = (ic, title, value, onclick) => h('button', { class: 'item', onclick }, listContent(ic, title, value));
+  return [
     h('div', { class: 'list' },
-      row('user', 'Profile', `${p.age} yrs`, profileSheet),
+      row('user', 'My details', `${p.age} yrs`, profileSheet),
       row('target', 'Daily goals', `${fmt(p.goals.calories)} kcal`, goalsSheet),
       row('ruler', 'Units', `${p.units.weight}, ${UNIT_LABEL[p.units.water]}`, unitsSheet),
       row('bell', 'Reminders', on ? `${on} on` : 'Off', () => sheet('Reminders', reminderForm(state.me.profile))),
@@ -370,6 +368,19 @@ export async function settingsView() {
     h('div', { class: 'list' },
       row('download', 'Export data', '', exportSheet),
       row('lock', 'Account', '', accountSheet)),
-    h('p', { class: 'small muted center' }, 'Food data: USDA FoodData Central (SR Legacy), compiled by TempoLife (tempolife.app, CC BY 4.0); branded products from Open Food Facts (ODbL).'),
-    h('p', { class: 'small muted center' }, DISCLAIMER));
+  ];
+}
+
+export const credits = () => [
+  h('p', { class: 'small muted center' }, 'Food data: USDA FoodData Central (SR Legacy), compiled by TempoLife (tempolife.app, CC BY 4.0); branded products from Open Food Facts (ODbL).'),
+  h('p', { class: 'small muted center' }, DISCLAIMER),
+];
+
+export async function settingsView() {
+  state.me = await api('/api/me');
+  return h('div', { class: 'stack' },
+    header('Settings', '#/profile'),
+    h('div', { class: 'list' }, h('a', { class: 'item', href: '#/meals' }, listContent('meals', 'Meals & recipes')), h('a', { class: 'item', href: '#/stats' }, listContent('stats', 'Nutrition, weight & water trends'))),
+    preferenceLists(),
+    credits());
 }

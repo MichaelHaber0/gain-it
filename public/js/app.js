@@ -17,7 +17,7 @@ const ROUTES = {
 const TAB = {
   home: 'home', water: 'home', weight: 'home', stats: 'home', league: 'league', matchup: 'league', member: 'league',
   diary: 'diary', track: 'diary', add: 'diary', scan: 'diary', photo: 'diary', workouts: 'diary', workout: 'diary', meals: 'diary', meal: 'diary',
-  rewards: 'home', profile: 'home', settings: 'home', admin: 'home',
+  rewards: 'profile', profile: 'profile', settings: 'profile', admin: 'profile',
 };
 // Screens that show shared numbers and redraw when the server says something changed.
 const LIVE = ['home', 'league', 'matchup', 'member', 'rewards', 'profile'];
@@ -41,7 +41,7 @@ function parseHash() {
 function drawNav(current) {
   const link = (name, label, ic) => h('a', { href: `#/${name}`, 'aria-current': TAB[current] === name ? 'page' : null }, icon(ic || name), label);
   nav.replaceChildren(
-    link('home', 'Today', 'home'), link('diary', 'Food', 'plus'), link('league', 'League'));
+    link('home', 'Today', 'home'), link('diary', 'Food', 'plus'), link('league', 'League'), link('profile', 'Profile', 'user'));
 }
 
 async function render({ keepScroll = false } = {}) {

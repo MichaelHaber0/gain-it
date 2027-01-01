@@ -288,10 +288,14 @@ def run(page):
     step('type the day total eaten and lifted; typing again replaces it')
     # ---- navigation
     go(page, '#/home'); shot(page, '12-today'); fits(page, 'home')
-    for label, url in [('Food', 'diary'), ('League', 'league'), ('Today', 'home')]:
+    for label, url in [('Food', 'diary'), ('League', 'league'), ('Profile', 'profile'), ('Today', 'home')]:
         page.locator('#nav a', has_text=label).click(); page.wait_for_url(f'**/#/{url}**'); expect(page.locator('#view h1')).to_be_visible(); fits(page, url)
-    expect(page.locator('#nav a')).to_have_count(3)
-    page.get_by_role('link', name='Profile and settings').click(); page.wait_for_url('**/#/profile'); expect(page.locator('#view h1')).to_be_visible()
+    expect(page.locator('#nav a')).to_have_count(4)
+    page.locator('#nav a', has_text='Profile').click(); page.wait_for_url('**/#/profile'); expect(page.locator('#view h1')).to_be_visible(); shot(page, '13-profile')
+    for name in ['My week and history', 'Trophies and badges', 'Weight and trends', 'Workouts', 'Saved meals', 'Invite friends', 'Commissioner', 'What friends can see', 'My details', 'Daily goals', 'Units', 'Reminders', 'Appearance', 'AI key', 'Export data', 'Account']:
+        expect(page.locator('#view .item', has_text=name).first).to_be_visible()
+    page.locator('#view .item', has_text='What friends can see').click(); expect(page.locator('.sheet').last.locator('input[type=checkbox]')).to_have_count(2); btn(page.locator('.sheet').last, 'Close').click(); closed(page)
+    page.locator('#view .item', has_text='My details').click(); expect(page.locator('.sheet').last.locator('[name=activity]')).to_be_visible(); btn(page.locator('.sheet').last, 'Close').click(); closed(page)
     page.get_by_role('link', name='Trophies and badges').click(); page.wait_for_url('**/#/rewards'); expect(page.locator('#view h1')).to_be_visible()
     go(page, '#/settings'); row('Meals & recipes').click(); page.wait_for_url('**/#/meals'); page.locator('a.back').click(); page.wait_for_url('**/#/settings')
     go(page, '#/stats'); btn(page, 'Water').click(); page.wait_for_url('**/#/water'); btn(page, 'Weight').click(); page.wait_for_url('**/#/weight')
@@ -299,14 +303,14 @@ def run(page):
 
     # ---- settings
     go(page, '#/settings'); shot(page, '13-settings'); fits(page, 'settings')
-    row('Profile').click(); sheet().locator('[name=activity]').select_option('very'); btn(sheet(), 'Save profile').click(); closed(page); toast(page, 'Profile saved')
+    row('My details').click(); sheet().locator('[name=activity]').select_option('very'); btn(sheet(), 'Save profile').click(); closed(page); toast(page, 'Profile saved')
     row('Daily goals').click(); expect(sheet().locator('[name=calories]')).not_to_have_value(str(calories))
     sheet().locator('[name=protein]').fill('190'); btn(sheet(), 'Save goals').click(); closed(page); toast(page, 'Goals saved')
     row('Daily goals').click(); expect(sheet()).to_contain_text('yours')
     btn(sheet(), 'Reset to calculated').click(); closed(page); toast(page, 'Back to calculated')
     row('Daily goals').click(); expect(sheet().locator('[name=protein]')).not_to_have_value('190'); close()
     row('Units').click(); btn(sheet(), 'Kilograms').click(); btn(sheet(), 'ml').click(); btn(sheet(), 'Save units').click(); closed(page); toast(page, 'Units saved')
-    row('Profile').click(); expect(sheet().get_by_label('Weight (kg)')).to_be_visible(); close()
+    row('My details').click(); expect(sheet().get_by_label('Weight (kg)')).to_be_visible(); close()
     row('Appearance').click(); btn(sheet(), 'Blue').click(); toast(page, 'Theme saved'); expect(page.locator('html')).to_have_attribute('data-accent', 'blue')
     btn(sheet(), 'Pure black').click(); expect(page.locator('html')).to_have_attribute('data-bg', 'black')
     btn(sheet(), 'Lime').click(); expect(page.locator('html')).to_have_attribute('data-accent', 'lime'); close()

@@ -112,7 +112,7 @@ th,td{padding:8px 5px;text-align:right;white-space:nowrap;border-top:.5px solid 
 th{color:var(--muted);font-weight:500;border-top:0}th:first-child,td:first-child{text-align:left}
 
 /* tab bar */
-#nav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:rgba(10,14,23,.94);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--line);padding:6px max(4px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left))}
+#nav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:rgba(10,14,23,.94);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--line);padding:6px max(4px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left))}
 #nav a,#nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:48px;font-size:10px;font-weight:600;color:var(--muted);background:none;border:0;cursor:pointer}
 #nav svg{width:25px;height:25px}
 #nav a[aria-current=page]{color:var(--accent)}
