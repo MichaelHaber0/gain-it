@@ -277,3 +277,9 @@ a.list.item{display:flex;background:var(--card)}
 }
 @keyframes rise{from{opacity:0;transform:translateY(18px)}}
 @keyframes pop{from{opacity:0;transform:scale(.6)}}
+@media (prefers-reduced-motion:no-preference){
+#view>.stack:not([style*="animation"]) .ring-fg{animation:draw 1.1s .15s cubic-bezier(.3,.8,.3,1) backwards}
+#view>.stack:not([style*="animation"]) .bar i{animation:fill .9s .3s cubic-bezier(.3,.8,.3,1) backwards}
+}
+@keyframes draw{from{stroke-dashoffset:546.6}}
+@keyframes fill{from{width:0}}
